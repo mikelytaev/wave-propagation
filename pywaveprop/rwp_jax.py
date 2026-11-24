@@ -34,6 +34,7 @@ class RWPComputationalParams:
     approx_method = 'pade'  # 'pade' / 'ratinterp' (rational FD), 'ssf' (split-step Fourier), 'rassf' (rank-adaptive SSF), 'ssw' (split-step wavelet)
     ssf_impedance_bc = 'dmft'  # SSF over a dielectric ground: 'dmft' (Leontovich, mixed Fourier) or 'cf' (angle-dependent, consistent field)
     terrain_method = 'staircase'  # rational FD over terrain: 'staircase' or 'transform' (orthogonal terrain-following coordinates)
+    terrain_impedance_closure = 'compact'  # 'staircase' over a finite-permittivity ground: closure of the Leontovich condition on the ground node, 'compact' (fourth order) or 'mirror' (second order)
     terrain_transition_m = None  # 'transform': height above the terrain where the coordinates become Cartesian
     terrain_smoothing_m = None  # 'transform': Gaussian smoothing of the terrain samples (default: their spacing)
     terrain_z_ref = 'mean'  # 'transform': level the coordinate lines relax to: 'mean', 'max', 'min' or metres
@@ -318,7 +319,8 @@ tree_util.register_pytree_node(RangeDependentNProfileModel,
 class GroundMaterial:
     """Simple frequency-independent ground material described by relative
     permittivity and conductivity (S/m). Used for the lower nonlocal boundary
-    condition of the JAX RWP propagator."""
+    condition of the JAX RWP propagator; with a terrain (the staircase) it is
+    the Leontovich condition on the ground node of every column."""
     eps: float = 1.0
     sigma: float = 0.0
 
@@ -1176,6 +1178,12 @@ def create_rwp_model(src: RWPGaussSourceModel, env: TroposphereModel, params: RW
     split-step wavelet one (:class:`SSWHelmholtzPropagator`). All expose the
     same ``compute`` / grid interface.
 
+    A ``ground_material`` without terrain is the lower nonlocal boundary
+    condition on the bottom row.  With a terrain (the staircase) the ground
+    is the terrain node of every column: there the Leontovich condition
+    ``du/dz + alpha u = 0`` is imposed on that node instead, closed as
+    ``params.terrain_impedance_closure`` says.
+
     Parameters
     ----------
     src : RWPGaussSourceModel
@@ -1204,6 +1212,13 @@ def create_rwp_model(src: RWPGaussSourceModel, env: TroposphereModel, params: RW
     if rough is not None:
         return _create_rough_sea_rwp_model(src, env, params, kz_max, k_bounds, lower_refl_coef_func, mesh_params)
     k_min, k_max = k_bounds
+    lower_impedance_alpha = None
+    if env.terrain is not None and env.ground_material is not None:
+        # under a terrain the lower NLBC sits on the bottom row, below the masked ground
+        # nodes, and never reaches the field: the ground is the terrain node of each column
+        lower_refl_coef_func = None
+        lower_impedance_alpha = impedance_alpha(2 * fm.pi * src.freq_hz / 3E8,
+                                                env.ground_material.complex_permittivity(src.freq_hz), src.polarization)
     return RationalHelmholtzPropagator.create(
         rational_approx_order=params.rational_approx_order,
         freq_hz=src.freq_hz,
@@ -1216,6 +1231,8 @@ def create_rwp_model(src: RWPGaussSourceModel, env: TroposphereModel, params: RW
         lower_refl_coef_func=lower_refl_coef_func,
         approx_method=params.approx_method,
         lower_layer=lower_layer,
+        lower_impedance_alpha=lower_impedance_alpha,
+        impedance_closure=params.terrain_impedance_closure,
     )
 
 

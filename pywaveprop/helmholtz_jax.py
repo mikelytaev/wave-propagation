@@ -322,7 +322,14 @@ class RationalHelmholtzPropagator:
     @classmethod
     def create(cls, freq_hz: float, wave_speed, kz_max, k_bounds, precision, mesh_params: HelmholtzMeshParams2D,
                rho=None, lower_terrain=None, upper_terrain=None, lower_refl_coef_func=None,
-               rational_approx_order=(7, 8), approx_method='pade', lower_layer=None):
+               rational_approx_order=(7, 8), approx_method='pade', lower_layer=None,
+               lower_impedance_alpha=None, impedance_closure='compact'):
+        """``lower_impedance_alpha`` imposes the Leontovich condition ``du/dz + alpha u = 0``
+        on the ground node of every column (the bottom row without terrain) instead of the
+        Dirichlet row; it is the ground condition of the staircase over a finite-permittivity
+        ground, where the lower NLBC of ``lower_refl_coef_func`` sits on the bottom row only.
+        ``impedance_closure`` closes it through a ghost node: ``'compact'`` (fourth order) or
+        ``'mirror'`` (second order)."""
         # Convert to float to avoid issues with JAX arrays in NumPy-based optimizer
         kz_max = float(kz_max)
         k_bounds = (float(k_bounds[0]), float(k_bounds[1]))
@@ -418,13 +425,28 @@ class RationalHelmholtzPropagator:
             approx_method=approx_method,
             xi_bounds=xi_bounds_best,
             lower_layer=lower_layer,
+            lower_impedance_alpha=lower_impedance_alpha,
+            impedance_closure=impedance_closure,
         )
 
     def __init__(self, order: tuple[int, int], beta: float, dx_m: float, dz_m: float, x_n: int, z_n: int,
                  x_grid_scale: int, z_grid_scale: int, freq_hz: float, wave_speed,
                  rho=None, lower_terrain=None, upper_terrain=None, coefs=None, lower_nlbc_coefs=None, upper_nlbc_coefs=None,
                  lower_refl_coef_func=None, has_lower_nlbc: bool = False,
-                 approx_method='pade', xi_bounds=None, lower_layer=None, z_offset_m: float = 0.0):
+                 approx_method='pade', xi_bounds=None, lower_layer=None, z_offset_m: float = 0.0,
+                 lower_impedance_alpha=None, impedance_closure='compact'):
+        if lower_impedance_alpha is not None:
+            if impedance_closure not in ('compact', 'mirror'):
+                raise ValueError("impedance_closure must be 'compact' or 'mirror'")
+            if lower_refl_coef_func is not None:
+                raise ValueError("lower_impedance_alpha and lower_refl_coef_func are alternative lower boundary "
+                                 "conditions")
+            if rho is not None:
+                raise NotImplementedError("lower_impedance_alpha is implemented for the scheme without density (rho)")
+        # None, or (alpha, closure): the Leontovich condition du/dz + alpha u = 0 on the ground
+        # node of every column, imposed by _lower_impedance_rows
+        self.lower_impedance = None if lower_impedance_alpha is None \
+            else (complex(lower_impedance_alpha), impedance_closure)
         self.order = order
         self.beta = beta
         self.dx_m = dx_m
@@ -582,6 +604,8 @@ class RationalHelmholtzPropagator:
             'approx_method': self.approx_method,
             'xi_bounds': self.xi_bounds,
             'z_offset_m': self.z_offset_m,
+            'lower_impedance_alpha': None if self.lower_impedance is None else self.lower_impedance[0],
+            'impedance_closure': 'compact' if self.lower_impedance is None else self.lower_impedance[1],
         }
         return dynamic, static
 
@@ -757,7 +781,8 @@ class RationalHelmholtzPropagator:
         return self._calc_nlbc(diff_eq_solution_ratio, inv_z_transform_rtol, use_jit=False)
 
     @jax.jit
-    def _Crank_Nikolson_propagate_no_rho_4th_order(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0)):
+    def _Crank_Nikolson_propagate_no_rho_4th_order(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0),
+                                                   ground_idx=None):
         alpha = self.alpha
         c_a = alpha * (self.beta * self.dz_m) ** 2 + a + alpha * a * (self.beta * self.dz_m) ** 2 * het
         c_b = alpha * (self.beta * self.dz_m) ** 2 + b + alpha * b * (self.beta * self.dz_m) ** 2 * het
@@ -775,9 +800,50 @@ class RationalHelmholtzPropagator:
         diag_m1 = diag_m1.at[-1].set(upper_bound[0])
         rhs = rhs.at[0].set(lower_bound[2])
         rhs = rhs.at[-1].set(upper_bound[2])
+        if ground_idx is not None:
+            d_b, diag_1, diag_m1, rhs = self._lower_impedance_rows(a, b, initial, het, d_b, diag_1, diag_m1, rhs,
+                                                                   ground_idx)
         tridiag_op = lineax.TridiagonalLinearOperator(d_b, diag_m1, diag_1)
         res = lineax.linear_solve(tridiag_op, rhs)
         return res.value
+
+    def _lower_impedance_rows(self, a, b, initial, het, diag, upper, lower, rhs, g):
+        """The rows of one Padé substep under the staircase with ``lower_impedance``: the
+        nodes below the ground node ``g`` of the column carry the identity (the field is zero
+        there), and row ``g`` the Leontovich condition ``du/dz + alpha u = 0`` closed through
+        the ghost node ``g - 1 = p0 u_g + q0 u_(g+1)``, ``w = alpha dz``.  'mirror':
+        ``(p0, q0) = (2 w, 1)``, a central difference, second order.  'compact': the fourth-order
+        closure of the terrain-following propagator, ``(u_1 - u_-1) + w (u_-1 + 4 u_0 + u_1) / 3 = 0``.
+        The coefficients of row ``g`` are those of the interior scheme; the ghost node has the
+        heterogeneity of the node below the ground, extrapolated quadratically under the bottom row."""
+        alpha = self.alpha
+        tau2 = (self.beta * self.dz_m) ** 2
+        n = initial.shape[0]
+        j = jnp.arange(n)
+        below, at = j < g, j == g
+        gp = jnp.minimum(g + 1, n - 1)                 # the first node above the ground
+        het_gh = jnp.where(g > 0, het[jnp.maximum(g - 1, 0)], 3 * het[0] - 3 * het[1] + het[2])
+        impedance, closure = self.lower_impedance
+        w = impedance * self.dz_m
+        if closure == 'mirror':
+            p0, q0 = 2 * w, 1.0 + 0j
+        else:
+            p0, q0 = (4 * w / 3) / (1 - w / 3), (1 + w / 3) / (1 - w / 3)
+
+        def off(c, h):                                 # coefficient of the neighbour with heterogeneity h
+            return alpha * tau2 + c + alpha * c * tau2 * h
+
+        def dgn(c, h):                                 # coefficient of the node itself
+            return tau2 * (1 - 2 * alpha) - 2 * c + (c * tau2 - 2 * c * alpha * tau2) * h
+
+        u_g, u_p = initial[g], initial[gp]
+        rhs_g = dgn(a, het[g]) * u_g + off(a, het[gp]) * u_p + off(a, het_gh) * (p0 * u_g + q0 * u_p)
+        zero = jnp.zeros((), dtype=diag.dtype)
+        diag = jnp.where(below, 1.0 + 0j, jnp.where(at, dgn(b, het[g]) + off(b, het_gh) * p0, diag))
+        upper = jnp.where(j[:-1] < g, zero, jnp.where(j[:-1] == g, off(b, het[gp]) + off(b, het_gh) * q0, upper))
+        lower = jnp.where(j[:-1] < g, zero, lower)
+        rhs = jnp.where(below, zero, jnp.where(at, rhs_g, rhs))
+        return diag, upper, lower, rhs
 
     @jax.jit
     def _Crank_Nikolson_propagate_rho_4th_order(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0)):
@@ -812,15 +878,15 @@ class RationalHelmholtzPropagator:
         return res.value
 
     @jax.jit
-    def _Crank_Nikolson_propagate(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0)):
+    def _Crank_Nikolson_propagate(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0), ground_idx=None):
         return jax.lax.cond(
             self.rho is None,
-            lambda: self._Crank_Nikolson_propagate_no_rho_4th_order(a, b, initial, het, lower_bound, upper_bound),
+            lambda: self._Crank_Nikolson_propagate_no_rho_4th_order(a, b, initial, het, lower_bound, upper_bound, ground_idx),
             lambda: self._Crank_Nikolson_propagate_rho_4th_order(a, b, initial, het, lower_bound, upper_bound)
         )
 
     @jax.jit
-    def _step(self, initial, upper_convolution, lower_convolution, het):
+    def _step(self, initial, upper_convolution, lower_convolution, het, ground_idx=None):
         upper_field = jnp.zeros(len(self.coefs), dtype=complex)
         lower_field = jnp.zeros(len(self.coefs), dtype=complex)
 
@@ -834,7 +900,8 @@ class RationalHelmholtzPropagator:
                                1,
                                lower_convolution[i] + self.lower_nlbc_coefs[0, i] @ lower_field)
                 y1 = self._Crank_Nikolson_propagate(self.coefs[i][0], self.coefs[i][1], y0, het,
-                                                    lower_bound=lower_bound, upper_bound=upper_bound)
+                                                    lower_bound=lower_bound, upper_bound=upper_bound,
+                                                    ground_idx=ground_idx)
                 lower_field = lower_field.at[i].set(y1[0])
                 upper_field = upper_field.at[i].set(y1[-1])
                 return y1, lower_field, upper_field
@@ -845,7 +912,7 @@ class RationalHelmholtzPropagator:
                                -self.upper_nlbc_coefs[0, i, i],
                                upper_convolution[i] + self.upper_nlbc_coefs[0, i] @ upper_field)
                 y1 = self._Crank_Nikolson_propagate(self.coefs[i][0], self.coefs[i][1], y0, het,
-                                                    upper_bound=upper_bound)
+                                                    upper_bound=upper_bound, ground_idx=ground_idx)
                 upper_field = upper_field.at[i].set(y1[-1])
                 return y1, lower_field, upper_field
 
@@ -879,8 +946,10 @@ class RationalHelmholtzPropagator:
                 lower_convolution = self._convolution(self.lower_nlbc_coefs, lower_field, i)
             else:
                 lower_convolution = jnp.zeros(max(self.order), dtype=complex)
+            # the staircase over an impedance ground: its condition sits on the ground node of the column
+            ground_idx = self.lower_terrain_idx[i] if self.lower_impedance is not None else None
             y1, lower_field_i, upper_field_i = self._step(y0, upper_convolution, lower_convolution,
-                                                          self.het_row(i))
+                                                          self.het_row(i), ground_idx)
             y1 = y1 * self.terrain_mask_row(i)
             res = jax.lax.cond(i % self.x_grid_scale == 0, lambda: res.at[i // self.x_grid_scale, :].set(y1[::self.z_grid_scale]), lambda: res)
             upper_field = upper_field.at[i].set(upper_field_i)

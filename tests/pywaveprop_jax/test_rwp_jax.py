@@ -9,6 +9,7 @@ Tests cover:
 - Path loss computation
 - Horizontal field extraction
 - Terrain effects
+- A finite-permittivity ground under a terrain (the ground condition of the staircase)
 
 Set the environment variable TEST_PLOTS to a directory path to generate
 diagnostic plots for each test, e.g.::
@@ -974,6 +975,124 @@ def _flat_ground_spectral_reference(src, env, x_grid, z_grid):
         out[i] = np.interp(z_grid, zz, inc.real) + 1j * np.interp(z_grid, zz, inc.imag) \
             + np.interp(-z_grid, zz, ref.real) + 1j * np.interp(-z_grid, zz, ref.imag)
     return out
+
+
+class TestGroundMaterialOnTerrain(unittest.TestCase):
+    """A finite-permittivity ground under a terrain.
+
+    The lower NLBC of a ``ground_material`` is written for the bottom row.  Under a terrain
+    the field below the ground node is zeroed, so that row never reached the field and the
+    ground behaved as conducting.  With a terrain the rational propagator imposes the
+    Leontovich condition on the ground node of every column instead.  On flat terrain it is
+    checked against the exact plane-wave-spectrum solution (Fresnel reflection): at small
+    grazing angles it is as accurate as the NLBC; at larger ones the Leontovich approximation
+    of the reflection coefficient shows.
+    """
+
+    SEA = GroundMaterial(eps=70, sigma=4)
+    DRY = GroundMaterial(eps=4, sigma=0)
+
+    @staticmethod
+    def _flat_terrain(max_range_m):
+        return PiecewiseLinearTerrainModel(jnp.array([0.0, max_range_m]), jnp.array([0.0, 0.0]))
+
+    @classmethod
+    def _scenario(cls, ground, pol, elev_deg):
+        """A 3 GHz, 3-degree beam from 30 m pointing ``elev_deg`` down at the ground."""
+        height_m = 30.0
+        src = RWPGaussSourceModel(freq_hz=3e9, height_m=height_m, beam_width_deg=3.0,
+                                  elevation_angle_deg=elev_deg, polarization=pol)
+        env = TroposphereModel(M0=0.0, slope=0.0, ground_material=ground)
+        params = RWPComputationalParams(
+            max_range_m=2 * height_m / fm.tan(fm.radians(elev_deg)) + 100, max_height_m=2.5 * height_m,
+            max_angle_deg=elev_deg + 5, x_output_points=200, z_output_points=300, precision=0.01)
+        params.rational_approx_order = (7, 8)
+        return src, env, params
+
+    @staticmethod
+    def _error_vs_exact(src, env, params):
+        """Relative L2 error of |u| past the first third of the range."""
+        field = rwp_forward_task(src, env, params)
+        x = np.asarray(field.x_grid)
+        z = np.asarray(field.z_grid)
+        u = np.asarray(field.field)[:len(x), :len(z)]
+        ref = _flat_ground_spectral_reference(src, env, x, z)
+        after = slice(len(x) // 3, None)
+        return float(np.linalg.norm(np.abs(u[after]) - np.abs(ref[after])) / np.linalg.norm(np.abs(ref[after])))
+
+    def test_terrain_moves_the_ground_condition_to_the_ground_node(self):
+        """Without a terrain the material is the lower NLBC on the bottom row; with a terrain
+        it is the Leontovich condition on the ground node of every column."""
+        from pywaveprop.helmholtz_ssf_jax import impedance_alpha
+        src, env, params = self._scenario(self.SEA, 'V', 5.0)
+        model = create_rwp_model(src, env, params)
+        self.assertTrue(model.has_lower_nlbc)
+        self.assertIsNone(model.lower_impedance)
+
+        env_flat = TroposphereModel(M0=0.0, slope=0.0, ground_material=self.SEA,
+                                    terrain=self._flat_terrain(params.max_range_m))
+        model = create_rwp_model(src, env_flat, params)
+        alpha = impedance_alpha(2 * fm.pi * src.freq_hz / 3e8, self.SEA.complex_permittivity(src.freq_hz), 'V')
+        self.assertFalse(model.has_lower_nlbc)
+        self.assertAlmostEqual(abs(model.lower_impedance[0] - alpha), 0.0, places=12)
+        self.assertEqual(model.lower_impedance[1], 'compact')
+        params.terrain_impedance_closure = 'mirror'
+        self.assertEqual(create_rwp_model(src, env_flat, params).lower_impedance[1], 'mirror')
+
+    def test_ground_material_changes_the_field_under_a_terrain(self):
+        """Over a slope the field must depend on the ground material: with the NLBC left on
+        the bottom row it was the field of a conducting slope."""
+        slope = PiecewiseLinearTerrainModel(jnp.linspace(0.0, 500.0, 51), 0.08 * jnp.linspace(0.0, 500.0, 51))
+        params = RWPComputationalParams(max_range_m=500.0, max_height_m=200.0, dx_m=5.0, dz_m=1.0)
+        params.rational_approx_order = (7, 8)
+        src = RWPGaussSourceModel(freq_hz=3e9, height_m=30.0, beam_width_deg=10.0,
+                                  elevation_angle_deg=-10.0, polarization='V')
+        fields = [np.asarray(rwp_forward_task(
+            src, TroposphereModel(M0=0.0, slope=0.0, terrain=slope, ground_material=ground), params).field)
+            for ground in (self.DRY, None)]
+        self.assertTrue(np.all(np.isfinite(fields[0])))
+        rel_diff = np.linalg.norm(np.abs(fields[0]) - np.abs(fields[1])) / np.linalg.norm(np.abs(fields[1]))
+        self.assertGreater(rel_diff, 0.02, f"the ground material changes the field by {rel_diff:.4f} only")
+
+    def test_flat_terrain_matches_exact_at_small_grazing(self):
+        """The Leontovich condition on the ground node of a flat terrain against the exact
+        Fresnel solution at 2 and 5 degrees grazing: at the error level of the NLBC."""
+        for ground in (self.SEA, self.DRY):
+            for pol in ('H', 'V'):
+                for elev_deg in (2.0, 5.0):
+                    src, env, params = self._scenario(ground, pol, elev_deg)
+                    err_nlbc = self._error_vs_exact(src, env, params)
+                    env_flat = TroposphereModel(M0=0.0, slope=0.0, ground_material=ground,
+                                                terrain=self._flat_terrain(params.max_range_m))
+                    err = self._error_vs_exact(src, env_flat, params)
+                    name = f"eps={ground.eps}, {pol}-pol, {elev_deg:.0f} deg"
+                    self.assertLess(err, 2e-3, f"{name}: error {err:.2e}")
+                    self.assertLess(err, 2.0 * err_nlbc,
+                                    f"{name}: error {err:.2e} against {err_nlbc:.2e} for the NLBC")
+
+    def test_leontovich_error_grows_with_the_grazing_angle(self):
+        """The condition is the Leontovich approximation of the Fresnel reflection coefficient:
+        on the dry ground, V-polarized, the error at 30 degrees (the Brewster angle is at
+        26.6 degrees grazing) is far above the level of the march, where the NLBC stays."""
+        errors = {}
+        for elev_deg in (5.0, 30.0):
+            src, env, params = self._scenario(self.DRY, 'V', elev_deg)
+            env_flat = TroposphereModel(M0=0.0, slope=0.0, ground_material=self.DRY,
+                                        terrain=self._flat_terrain(params.max_range_m))
+            errors[elev_deg] = self._error_vs_exact(src, env_flat, params)
+            if elev_deg == 30.0:
+                self.assertLess(self._error_vs_exact(src, env, params), 0.01)
+        self.assertGreater(errors[30.0], 20 * errors[5.0],
+                           f"error {errors[30.0]:.2e} at 30 deg against {errors[5.0]:.2e} at 5 deg")
+
+    def test_mirror_closure_of_the_ground_condition(self):
+        """``terrain_impedance_closure='mirror'`` selects the second-order closure."""
+        src, env, params = self._scenario(self.SEA, 'V', 2.0)
+        params.terrain_impedance_closure = 'mirror'
+        env_flat = TroposphereModel(M0=0.0, slope=0.0, ground_material=self.SEA,
+                                    terrain=self._flat_terrain(params.max_range_m))
+        self.assertEqual(create_rwp_model(src, env_flat, params).lower_impedance[1], 'mirror')
+        self.assertLess(self._error_vs_exact(src, env_flat, params), 2e-3)
 
 
 class TestRoughSeaNLBC(unittest.TestCase):
