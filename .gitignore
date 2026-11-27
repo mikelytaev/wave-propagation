@@ -14,3 +14,9 @@ papers/tap2026/main.blg
 papers/tap2026/main.log
 papers/tap2026/main.out
 papers/tap2026/two_way_case_results.pkl
+papers/awpl/scripts/cache/
+papers/awpl/paper.aux
+papers/awpl/paper.blg
+papers/awpl/paper.log
+papers/awpl/paper.out
+papers/awpl/figs/*.png
