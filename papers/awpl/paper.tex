@@ -150,11 +150,11 @@ PyWaveProp \cite{pywaveprop} contains the method as the class \texttt{TerrainFol
 \subsection{Slope Incidence}\label{sec:slope}
 A Gaussian beam at 300~MHz meets the plane slope $z=x\tan\theta_s$ at the elevation $-\alpha$. The exact field is known. For a perfect conductor, it is a complex-source-point beam and its mirror image in the slope. For an impedance ground, it is a superposition of plane waves. Each plane wave has the Leontovich coefficient $R(\phi)=(\sin\phi-\Delta_g)/(\sin\phi+\Delta_g)$ of its grazing angle $\phi$. Both solvers use the Pad\'e order $(7,8)$, the NLBC and the grid of the optimizer for the precision $10^{-2}$. The domain of the terrain-following (TF) solver starts to the left of $x=0$. Thus the solver itself produces the reflected beam. The staircase is the Cartesian solver of the package on the same grid: the same $\Delta x$, $\Delta z$ and $\beta$. The error is $\max|u-u_{\mathrm{exact}}|/\max|u_{\mathrm{exact}}|$ above the slope.
 
-Fig.~\ref{fig:slope} shows the fields and Table~\ref{tab:slope} gives eight cases. The TF error is $2.3\cdot10^{-3}$ or less in all cases, up to a reflected beam at $70^\circ$. It increases slowly with the angle of the reflected beam to the horizontal: $4.7\cdot10^{-4}$ at $30^\circ$, $8.8\cdot10^{-4}$ at $50^\circ$ and $2.3\cdot10^{-3}$ at $70^\circ$. The staircase error is 0.11--0.51. On the conducting slope, the staircase loses the reflected beam [Fig.~\ref{fig:slope}(c)]. Over the wet ground, the normal of a step is vertical. Thus the staircase reflects the beam with the coefficient of an incorrect grazing angle [Fig.~\ref{fig:slope}(f)]. A run of the TF solver takes 0.8 to 3.1 times the run time of the staircase. Its domain is larger, and each step has 8 more solves.
+Fig.~\ref{fig:slope} shows the fields and Table~\ref{tab:slope} gives eight cases. The TF error is $2.3\cdot10^{-3}$ or less in all cases, up to a reflected beam at $70^\circ$. It increases slowly with the angle of the reflected beam to the horizontal: $4.7\cdot10^{-4}$ at $30^\circ$, $8.8\cdot10^{-4}$ at $50^\circ$ and $2.3\cdot10^{-3}$ at $70^\circ$. The staircase error is 0.11--0.51. On the conducting slope, the staircase loses the reflected beam [Fig.~\ref{fig:slope}, first row]. Over the wet ground, the normal of a step is vertical. Thus the staircase reflects the beam with the coefficient of an incorrect grazing angle [Fig.~\ref{fig:slope}, second row]. A run of the TF solver takes 0.8 to 3.1 times the run time of the staircase. Its domain is larger, and each step has 8 more solves.
 
 \begin{figure*}[!t]\centering
 \includegraphics[width=0.96\textwidth]{fig2_slope_fields.pdf}
-\caption{Fields of two slope examples. (a)--(c)~Perfectly conducting slope of $20^\circ$, beam at $-10^\circ$, reflected at $50^\circ$. (d)--(f)~Wet ground ($\varepsilon=25+1.2i$), V polarization, slope of $10^\circ$, beam at $-5^\circ$, reflected at $25^\circ$. (a), (d)~Exact field. (b), (e)~Terrain-following (TF) solver. (c), (f)~Staircase on the same grid. The error is $\max|u-u_{\mathrm{exact}}|/\max|u_{\mathrm{exact}}|$.}
+\caption{Fields of two slope examples. First row: perfectly conducting slope of $20^\circ$, beam at $-10^\circ$, reflected at $50^\circ$. Second row: wet ground ($\varepsilon=25+1.2i$), V polarization, slope of $10^\circ$, beam at $-5^\circ$, reflected at $25^\circ$. First column: exact field. Second column: terrain-following (TF) solver. Third column: staircase on the same grid. The error is $\max|u-u_{\mathrm{exact}}|/\max|u_{\mathrm{exact}}|$.}
 \label{fig:slope}
 \end{figure*}
 
@@ -209,6 +209,8 @@ Orthogonal terrain-following coordinates let a higher-order PE with an NLBC trea
 \end{itemize}
 Future work is a detailed dispersion analysis of the scheme and a method to select an optimal computational grid. The solution of the method is continuous and changes smoothly with the terrain; a staircase solution does not. Thus it is possible to train deep neural operators that compute the field faster.
 
+% column break of the last page before reference 9: keeps the two columns below Figs. 3 and 4 balanced
+\IEEEtriggeratref{9}
 \bibliographystyle{IEEEtran}
 \bibliography{bib}
 

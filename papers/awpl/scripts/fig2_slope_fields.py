@@ -2,8 +2,10 @@
 
 Top row: perfectly conducting slope of 20 degrees, beam at $-10^\\circ$ (reflected at
 $50^\\circ$).  Bottom row: wet ground (V polarization), slope of 10 degrees, beam at
-$-5^\\circ$ (reflected at $25^\\circ$).  The staircase uses the grid (steps, reference
-wavenumber, Pade approximant) of the terrain-following run.
+$-5^\\circ$ (reflected at $25^\\circ$), with the height axis up to 300 m.  The staircase
+uses the grid (steps, reference wavenumber, Pade approximant) of the terrain-following
+run.  The panels carry no letter labels; the caption of the letter refers to the rows
+and the columns.  The colour bar stands on the right of the panels.
 
     .venv/bin/python papers/awpl/scripts/fig2_slope_fields.py [--rerun]
 
@@ -21,6 +23,7 @@ import slope_cases as sc  # noqa: E402
 
 PANELS = [dict(title='PEC, $\\theta_s=20^\\circ$, beam $-10^\\circ$', **{'ground': 'PEC', 'slope': 20.0, 'inc': -10.0}),
           dict(title='wet ground, V, $\\theta_s=10^\\circ$, beam $-5^\\circ$', **{'ground': 'wet', 'pol': 'V', 'slope': 10.0, 'inc': -5.0})]
+Z_MAX_BOTTOM = 300.0      # height axis of the second row (m); the first row shows the whole evaluated region
 
 
 def fields(i):
@@ -46,7 +49,7 @@ def main():
     import matplotlib.pyplot as plt
     from matplotlib.colors import Normalize
     res = [fields(sc.find_case(**{k: v for k, v in p.items() if k != 'title'})) for p in PANELS]
-    fig, axes = plt.subplots(2, 3, figsize=(7.16, 3.55), sharey='row')
+    fig, axes = plt.subplots(2, 3, figsize=(7.16, 2.5), sharey='row')
     norm = Normalize(-40.0, 0.0)
     stats = []
     for row, (r, p) in enumerate(zip(res, PANELS)):
@@ -68,11 +71,14 @@ def main():
             ax.plot([0.0, xm], [0.0, tan * xm], color='0.25', lw=0.8)
             ax.set_xlim(0.0, xm)
             ax.set_xticks([0, 200, 400])
-            ax.set_ylim(0.0, float(r['z_top']) - 50.0)
-            ax.set_title(f'({"abcdef"[3 * row + col]}) {title}')
+            ax.set_ylim(0.0, Z_MAX_BOTTOM if row else float(r['z_top']) - 50.0)
+            if row:                                     # the second row has its own height scale
+                ax.set_yticks([0, 100, 200, 300])
+            else:
+                ax.set_title(title)                     # column titles on the first row only
             if err is not None:
-                ax.text(0.97, 0.93, f'error {cw.sci_math(err)}' if err < 0.01 else f'error {err:.2f}',
-                        transform=ax.transAxes, ha='right', va='top', fontsize=7, color='w')
+                ax.text(0.03, 0.93, f'error {cw.sci_math(err)}' if err < 0.01 else f'error {err:.2f}',
+                        transform=ax.transAxes, ha='left', va='top', fontsize=7, color='w')
             if col == 0:
                 ax.set_ylabel('$z$, m')
             if row == 1:
@@ -81,15 +87,14 @@ def main():
                 ax.tick_params(labelbottom=False)
         stats.append(dict(title=p['title'], tf_err=float(r['tf_err']), st_err=float(r['st_err']),
                           tf_grid_dx_dz=r['tf_grid'].tolist(), st_grid_dx_dz=r['st_grid'].tolist()))
-    fig.subplots_adjust(left=0.07, right=0.995, top=0.865, bottom=0.2, wspace=0.07, hspace=0.62)
-    for row, p in enumerate(PANELS):                 # case labels above the rows
-        pos = axes[row, 0].get_position()
-        fig.text(pos.x0, pos.y1 + 0.1, p['title'], ha='left', va='bottom', fontsize=8)
-    cax = fig.add_axes([0.3, 0.012, 0.4, 0.018])
-    cb = fig.colorbar(pc, cax=cax, orientation='horizontal')
-    cb.set_label('$|u|$ relative to the maximum of the exact field, dB')
-    cb.ax.tick_params(labelsize=7, pad=1, length=2)
-    cb.ax.xaxis.set_label_position('top')
+    # one colour bar on the right of the six panels; the panels carry no letter labels: the
+    # caption of the letter refers to the rows and the columns
+    left, right, top, bottom = 0.062, 0.905, 0.92, 0.15
+    fig.subplots_adjust(left=left, right=right, top=top, bottom=bottom, wspace=0.07, hspace=0.22)
+    cax = fig.add_axes([0.925, bottom, 0.011, top - bottom])
+    cb = fig.colorbar(pc, cax=cax)
+    cb.set_label('$|u|$ relative to the maximum\nof the exact field, dB', fontsize=8, labelpad=3)
+    cb.ax.tick_params(labelsize=7, pad=2, length=2)
     for ext in ('pdf', 'png'):
         fig.savefig(os.path.join(cw.FIGS, f'fig2_slope_fields.{ext}'))
     cw.save_json('fig2_slope_fields.json', stats)
