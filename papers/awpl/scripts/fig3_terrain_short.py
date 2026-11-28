@@ -1,21 +1,33 @@
-"""Fig. 4: short-range real terrain (18.9 km): terrain-following (TF) solver against the
+"""Fig. 3: short-range real terrain (18.9 km): terrain-following (TF) solver against the
 package staircase.
 
-A 100 MHz antenna on a 30 m mast on a mountain flank in Glen Shiel (Scottish Highlands,
-57.100 N 5.350 W, 657 m ASL) radiates a 10-degree beam tilted 3 degrees up along
-the great circle to 57.150 N 5.050 W.  The path crosses the glen and the opposite ridge
-(948 m).  The terrain is smoothed with a Gaussian of 100 m; the ground is wet
-(eps = 25, sigma = 0.02 S/m); the troposphere is standard (``dM/dz = 0.118`` M-units/m).
-H and V polarization.
+A 100 MHz antenna stands 30 m above the ground on a mountain flank in Glen Shiel
+(Scottish Highlands, 57.100 N 5.350 W) and radiates a 10-degree beam tilted 3 degrees
+up along the great circle to 57.150 N 5.050 W.  The ground rises in front of the
+antenna, then falls to the glen floor and rises again to the opposite ridge (948 m).
+Both solvers use the same terrain, smoothed with a Gaussian of 100 m (the raw samples
+are at 657 m at the antenna, the smoothed ground 18 m higher), and the same antenna
+pattern, 30 m above that smoothed ground.  The ground is wet (eps = 25, sigma = 0.02
+S/m); the troposphere is standard (``dM/dz = 0.118`` M-units/m).  H and V polarization.
 
 * TF: aperture beam + tilt + maximum slope (near the ground the coordinate lines follow
-  the terrain); staircase: aperture beam + tilt + twice the maximum slope (rays
-  reflected by the slopes).  Each on the grid of its optimizer.
+  the terrain), on the raw samples (its map smooths them); staircase: aperture beam +
+  tilt + twice the maximum slope (rays reflected by the slopes), on the smoothed terrain
+  sampled every 5 m.  Each on the grid of its optimizer.
 * Both at the precision 1e-2 on the grid of their optimizer (the compiled march is timed).
-* The TF solver also at the precision 1e-3 (convergence check; the maps and the cuts of the
-  figure use this run).
+* The TF solver also at the precision 1e-3 (convergence check; the maps of the figure use
+  this run).
+* Phase comparison: TF (1e-3), staircase (1e-2) and TF (1e-2), V polarization, with the
+  field stored at every range step (same computational grids and NLBC kernels).  The
+  solvers store envelopes with the fast phase removed: psi = u exp(i beta x) for the
+  staircase and psi = u exp(i beta xi) for the TF solver, where xi is the coordinate of
+  the trajectory (it differs from the range x in the terrain-following layer) and beta
+  differs between the two.  The phases of the full fields are therefore compared on the
+  grid of the staircase (5 m x 1 m), the TF envelope and its reference xi being
+  interpolated linearly (the real and the imaginary parts separately: a wrapped phase
+  cannot be interpolated).
 
-    .venv/bin/python papers/awpl/scripts/fig3_terrain_short.py [--rerun] [--worker POL_SOLVER_DIGIT]
+    .venv/bin/python papers/awpl/scripts/fig3_terrain_short.py [--rerun] [--worker POL_SOLVER_DIGIT[_fine]]
 
 Writes ``figs/fig3_terrain_short.pdf`` and ``figs/fig3_terrain_short.json``.
 """
@@ -35,55 +47,85 @@ NAME = 'glenshiel'
 P1, P2 = (57.10, -5.35), (57.15, -5.05)
 FREQ = 100e6
 BEAM, TILT = 10.0, -3.0            # tilt: 3 degrees up (package convention: negative = up)
+ANT_AGL = 30.0                     # the antenna above the smoothed ground (m)
 Z_TOP = 2500.0                     # m ASL
 SMOOTH = 100.0                     # Gaussian smoothing of the terrain (m)
 DX_OUT, DZ_OUT = 25.0, 1.0         # output steps (m)
-CUTS = (30.0, 1000.0)                # heights above the ground of the cuts (m)
-PL_LO, PL_HI = 70.0, 200.0            # limits of the path-loss axis of the cuts (dB)
-PL_RANGE = (80.0, 180.0)             # colour range of the path-loss map (dB)
+PL_RANGE = (80.0, 180.0)           # colour range of the path-loss map (dB)
+PL_SHOWN = 160.0                   # panels (b) and (c) show where the TF path loss is below this (dB): the region of the statistics
 POLS = ('V', 'H')
 RUNS = [(pol, 'tf', 3) for pol in POLS] + [(pol, solver, 2) for pol in POLS for solver in ('tf', 'st')]
+PHASE_RUNS = [('V', 'tf', 3), ('V', 'st', 2), ('V', 'tf', 2)]   # the third: TF against itself (reference)
+PHASE_CELL = (5, 5)                # cell of the phase map in nodes of the staircase grid (25 m x 5 m)
+PHASE_COHERENCE = 0.8              # a cell is fully coloured from this coherence on; below, it turns grey
+PHASE_RANGE = 30.0                 # colour range of the phase difference (deg); saturated beyond
 
 
 def setup():
+    """The raw profile ``(x, h)`` and the terrain map of the TF solver ``tm`` (its smoothed
+    boundary is also the terrain of the staircase)."""
     x, h = cw.profile(NAME, P1, P2, n_points=1500)
     relief = float(h.max() - h.min())
     transition = max(2.0 * relief, 30.0 * cw.C0 / FREQ, 4.0 * SMOOTH)
     from pywaveprop.terrain_transform import OrthogonalTerrainMap
     tm = OrthogonalTerrainMap(x, h, x_max_m=float(x[-1]), kind='half_space', transition_m=transition,
                               z_ref_m=float(np.mean(h)), smoothing_m=SMOOTH)
-    return x, h, transition, float(tm.max_slope_deg())
+    return x, h, transition, tm
 
 
-def run_file(pol, solver, digit):
-    return os.path.join(cw.CACHE, f'fig3_short_{pol}_{solver}_{digit}.npz')
+def smoothed_terrain(x, tm, step=5.0):
+    """The smoothed boundary of the map on a regular grid, as a terrain model."""
+    from pywaveprop.helmholtz_jax import PiecewiseLinearTerrainModel
+    xs = np.arange(0.0, float(x[-1]) + 1e-6, step)
+    return PiecewiseLinearTerrainModel(xs, np.asarray(tm.boundary(xs)))
 
 
-def worker(pol, solver, digit):
+def run_file(pol, solver, digit, fine=False):
+    return os.path.join(cw.CACHE, f'fig3_short_{pol}_{solver}_{digit}{"_fine" if fine else ""}.npz')
+
+
+def worker(pol, solver, digit, fine=False):
     from pywaveprop.rwp_jax import RWPGaussSourceModel
-    x, h, transition, slope = setup()
-    env = cw.terrain_env(x, h, ground=cw.ground_material(cw.GROUNDS['wet'], FREQ), grad=rt.GRAD, z_top=Z_TOP)
-    src = RWPGaussSourceModel(freq_hz=FREQ, height_m=float(h[0]) + 30.0, beam_width_deg=BEAM, elevation_angle_deg=TILT,
+    x, h, transition, tm = setup()
+    slope = float(tm.max_slope_deg())
+    h0 = float(tm.boundary(np.zeros(1))[0])               # the smoothed ground under the antenna
+    ground = cw.ground_material(cw.GROUNDS['wet'], FREQ)
+    env = dict(tf=cw.terrain_env(x, h, ground=ground, grad=rt.GRAD, z_top=Z_TOP),       # raw samples: its map smooths them
+               st=cw.terrain_env(x, h, ground=ground, grad=rt.GRAD, z_top=Z_TOP,      # the smoothed terrain
+                                terrain=smoothed_terrain(x, tm)))
+    # both solvers build the aperture relative to the ground at the antenna: the same pattern, ANT_AGL above it
+    src = RWPGaussSourceModel(freq_hz=FREQ, height_m=h0 + ANT_AGL, beam_width_deg=BEAM, elevation_angle_deg=TILT,
                               polarization=pol)
     aperture = BEAM + abs(TILT) + (slope if solver == 'tf' else 2.0 * slope)
-    timed = digit == 2                                 # the compiled march is timed at the production precision
+    timed = digit == 2 and not fine                 # the compiled march is timed at the production precision
     params = rt.tf_params(x[-1], Z_TOP, aperture, DX_OUT, DZ_OUT, SMOOTH, transition, precision=10.0 ** (-digit))
     if solver == 'tf':
-        model = rt.create_model(src, env, params)
+        model = rt.create_model(src, env['tf'], params)
+        if fine:
+            model = rt.every_step_output(model)
         field, _, seconds = rt.march_tf(model, src, time_compiled=timed)
         info = rt.model_info(model, x[-1])
     else:
         params.terrain_method = 'staircase'
-        field, model, seconds = rt.staircase_forward(src, env, params, float(h[0]), time_compiled=timed)
+        if fine:
+            model = rt.every_step_output(rt.staircase_model(src, env['st'], params))
+            field = cw.march(model, src, h0)
+            seconds = float('nan')
+        else:
+            field, model, seconds = rt.staircase_forward(src, env['st'], params, h0, time_compiled=timed)
         info = dict(dx=float(model.dx_m), deta=float(model.dz_m), beta=float(model.beta), x_n=int(model.x_n),
                     z_n=int(model.z_n), nodes=int(model.x_n * model.z_n), order=[int(v) for v in model.order])
-    info.update(aperture_deg=aperture, precision=10.0 ** (-digit), solver=solver, pol=pol, timed=timed)
+    info.update(aperture_deg=aperture, precision=10.0 ** (-digit), solver=solver, pol=pol, timed=timed, fine=fine,
+                output_dx_m=float(model.dx_m / model.x_grid_scale), antenna_asl_m=h0 + ANT_AGL,
+                terrain='raw samples, smoothed by the map' if solver == 'tf' else 'smoothed boundary, 5 m samples')
     cw.ensure_dirs()
-    extra = dict(tx=np.asarray(field.terrain_x), tz=np.asarray(field.terrain_z)) if solver == 'tf' else {}
-    np.savez_compressed(run_file(pol, solver, digit), x=np.asarray(field.x_phys if solver == 'tf' else field.x_grid).astype(np.float32),
+    extra = (dict(tx=np.asarray(field.terrain_x), tz=np.asarray(field.terrain_z),               # TF: also the
+                  xi=np.asarray(field.x_grid)) if solver == 'tf' else {})                         # trajectory label
+    np.savez_compressed(run_file(pol, solver, digit, fine),
+                        x=np.asarray(field.x_phys if solver == 'tf' else field.x_grid).astype(np.float32),
                         z=np.asarray(field.z_phys if solver == 'tf' else field.z_grid).astype(np.float32),
                         field=np.asarray(field.field).astype(np.complex64), info=json.dumps(info), time=seconds, **extra)
-    print(f'[{pol} {solver} 1e-{digit}] {seconds:.1f} s; {info}', flush=True)
+    print(f'[{pol} {solver} 1e-{digit}{" fine" if fine else ""}] {seconds:.1f} s; {info}', flush=True)
 
 
 def load(pol, solver, digit):
@@ -107,21 +149,113 @@ def load(pol, solver, digit):
     return dict(pl=pl, info=info, time=float(d['time']))
 
 
+# --------------------------------------------------------------------- phase
+def load_fine(run):
+    d = np.load(run_file(*run, fine=True))
+    x, field = d['x'], np.asarray(d['field']).astype(complex)
+    if x.ndim == 1:                       # the staircase keeps one more, never written, row than it has abscissas
+        field = field[:x.size]
+    return dict(run=run, x=x, z=d['z'], field=field, info=json.loads(str(d['info'])),
+                xi=d['xi'].astype(float) if 'xi' in d.files else None)
+
+
+def tf_on_grid(d, xs, zs):
+    """The TF envelope and its phase reference on the Cartesian grid ``(xs, zs)``: the
+    envelope is interpolated in its real and its imaginary part (a wrapped phase cannot be
+    interpolated) and the trajectory label ``xi`` of the nodes with it."""
+    from pywaveprop.rwp_field import TerrainFollowingRWPField
+    f = d['field']
+    if d['xi'] is None:
+        raise ValueError(f'{run_file(*d["run"], fine=True)} has no trajectory labels: run the script with --rerun')
+    tf = TerrainFollowingRWPField(np.arange(f.shape[0]), np.arange(f.shape[1]), FREQ, f, d['x'], d['z'])
+    u = tf.on_regular_grid(xs, zs, f.real) + 1j * tf.on_regular_grid(xs, zs, f.imag)
+    return u, tf.on_regular_grid(xs, zs, np.broadcast_to(d['xi'][:, None], f.shape))
+
+
+def full_phase(u, beta, x):
+    """Phase of the full field ``psi = u exp(i beta x)``; ``x`` is the range of the
+    staircase or the trajectory label of the TF solver."""
+    return np.angle(u) + beta * x
+
+
+def blocks(a, cell):
+    """``a`` as cells of ``cell = (nx, nz)`` nodes (an incomplete last row or column of
+    cells is dropped)."""
+    nx, nz = (np.asarray(a.shape) // cell) * cell
+    return a[:nx, :nz].reshape(nx // cell[0], cell[0], nz // cell[1], cell[1])
+
+
+def block_phase(dphi, w, cell):
+    """Phase difference and coherence of the cells: the weighted mean of
+    ``exp(i dphi)`` over a cell gives both (nodes with the weight 0 do not count)."""
+    e = blocks(np.where(w > 0, w * np.exp(1j * np.nan_to_num(dphi)), 0.0), cell)
+    m = e.sum(axis=(1, 3)) / np.maximum(blocks(w, cell).sum(axis=(1, 3)), 1e-300)
+    return np.angle(m), np.abs(m)
+
+
+def phase_stats(dphi, mask):
+    d = np.degrees(np.abs(dphi[mask & np.isfinite(dphi)]))
+    if d.size == 0:
+        return dict(n=0)
+    signed = np.degrees(dphi[mask & np.isfinite(dphi)])
+    return dict(n=int(d.size), median_deg=float(np.median(d)), p90_deg=float(np.percentile(d, 90)),
+                within_10deg=float(np.mean(d < 10.0)), within_30deg=float(np.mean(d < 30.0)),
+                signed_p10_deg=float(np.percentile(signed, 10)), signed_median_deg=float(np.median(signed)),
+                signed_p90_deg=float(np.percentile(signed, 90)))
+
+
+def phase_comparison(g):
+    """Phase of the TF field (1e-3) minus the phase of the staircase field (1e-2) on the
+    grid of the staircase, averaged over the cells; ``g``: the smoothed terrain on that
+    grid.  The TF field at 1e-2 gives the phase difference of the two TF precisions."""
+    tf3, st, tf2 = (load_fine(r) for r in PHASE_RUNS)
+    xs, zs, u_st = st['x'], st['z'], st['field']
+    u_tf3, xi3 = tf_on_grid(tf3, xs, zs)
+    u_tf2, xi2 = tf_on_grid(tf2, xs, zs)
+    ph_tf3, ph_tf2 = full_phase(u_tf3, tf3['info']['beta'], xi3), full_phase(u_tf2, tf2['info']['beta'], xi2)
+    ph_st = full_phase(u_st, st['info']['beta'], xs[:, None])
+    dphi = np.angle(np.exp(1j * (ph_tf3 - ph_st)))
+    dref = np.angle(np.exp(1j * (ph_tf3 - ph_tf2)))
+    X, Z = np.meshgrid(xs, zs, indexing='ij')
+    pl = cw.path_loss(u_tf3, X, FREQ)
+    shown = (Z > g[:, None] + 3.0) & (pl < PL_SHOWN) & (np.abs(u_st) > 0)       # the region of panel (b)
+    reg = shown & (X > 250.0) & (Z < Z_TOP - 50.0)                               # the region of the path-loss statistics
+    cell_dphi, coherence = block_phase(dphi, np.where(shown, np.abs(u_tf3 * u_st), 0.0), PHASE_CELL)
+    cell_shown = blocks(shown, PHASE_CELL).any(axis=(1, 3))
+    stats = {'cell_m': [float(PHASE_CELL[0] * (xs[1] - xs[0])), float(PHASE_CELL[1] * (zs[1] - zs[0]))],
+             'coherence_of_full_colour': PHASE_COHERENCE, 'colour_range_deg': [-PHASE_RANGE, PHASE_RANGE],
+             'shown_where_tf_path_loss_below_db': PL_SHOWN,
+             'tf_minus_staircase': phase_stats(dphi, reg), 'tf_1e-2_minus_1e-3': phase_stats(dref, reg),
+             'fraction_of_cells_with_full_coherence': float(np.mean(coherence[cell_shown] >= PHASE_COHERENCE)),
+             'grids': {f'{r[1]}_1e-{r[2]}': {k: d['info'][k] for k in ('dx', 'deta', 'beta', 'x_n', 'z_n', 'output_dx_m')}
+                       for r, d in zip(PHASE_RUNS, (tf3, st, tf2))}}
+    return dict(xs=xs, zs=zs, cell_dphi=cell_dphi, coherence=coherence, cell_shown=cell_shown, stats=stats)
+
+
 def main():
     cw.ieee_style()
     import matplotlib.pyplot as plt
+    from matplotlib.colors import Normalize
     args = sys.argv[1:]
     if args and args[0] == '--worker':
-        pol, solver, digit = args[1].split('_')
-        worker(pol, solver, int(digit))
+        pol, solver, digit, *fine = args[1].split('_')
+        worker(pol, solver, int(digit), bool(fine))
         return
     cw.ensure_dirs()
-    todo = [r for r in RUNS if '--rerun' in args or not os.path.exists(run_file(*r))]
-    for r in todo:                                     # one at a time: the run times must not overlap
-        subprocess.run([sys.executable, '-u', os.path.abspath(__file__), '--worker', '_'.join(map(str, r))], check=True)
+
+    def compute(run, fine):                           # one at a time: the run times must not overlap
+        subprocess.run([sys.executable, '-u', os.path.abspath(__file__), '--worker', '_'.join(map(str, run)) + ('_fine' if fine else '')],
+                       check=True)
+    rerun = '--rerun' in args
+    for r in [r for r in RUNS if rerun or not os.path.exists(run_file(*r))]:
+        compute(r, False)
+    for r in [r for r in PHASE_RUNS if rerun or not os.path.exists(run_file(*r, fine=True))]:
+        compute(r, True)
     res = {r: load(*r) for r in RUNS}
-    ref_tf, ref_st = lambda pol: (pol, 'tf', 3), lambda pol: (pol, 'st', 2)     # runs of the maps, cuts and differences
-    x, h, transition, slope = setup()
+    ref_tf, ref_st = lambda pol: (pol, 'tf', 3), lambda pol: (pol, 'st', 2)     # runs of the maps and of the differences
+    x, h, transition, tm = setup()
+    slope = float(tm.max_slope_deg())
+    hb = np.asarray(tm.boundary(np.arange(0.0, float(x[-1]) + 1e-6, 5.0)))     # the smoothed terrain along the path
     xc = np.arange(0.0, res[('V', 'tf', 2)]['pl'].shape[0] * DX_OUT - 1e-6, DX_OUT)
     zc = np.arange(0.0, Z_TOP + 1e-6, DZ_OUT)
     X, Z = np.meshgrid(xc, zc, indexing='ij')
@@ -131,9 +265,14 @@ def main():
     agl = Z - g[:, None]
     pl = {r: res[r]['pl'] for r in RUNS}
     stats = dict(freq_hz=FREQ, beam_deg=BEAM, tilt_up_deg=abs(TILT), z_top_m=Z_TOP, smoothing_m=SMOOTH, slope_deg=slope,
-                 transition_m=transition, range_km=float(x[-1] / 1e3), mast_m=30.0,
-                 terrain_start_m=float(h[0]), terrain_min_max_m=[float(h.min()), float(h.max())], end_points=[P1, P2],
-                 cuts_m=list(CUTS), path_profile_spacing_m=float(np.median(np.diff(x))))
+                 transition_m=transition, range_km=float(x[-1] / 1e3), antenna_agl_m=ANT_AGL,
+                 antenna_asl_m=float(tm.boundary(np.zeros(1))[0]) + ANT_AGL, raw_ground_at_antenna_m=float(h[0]),
+                 smoothed_ground_at_antenna_m=float(tm.boundary(np.zeros(1))[0]),
+                 smoothed_terrain_at_km_m=[float(tm.boundary(np.array([v]))[0]) for v in (0.0, 500.0, 1000.0, 2000.0, 3000.0, 5000.0)],
+                 raw_terrain_min_max_m=[float(h.min()), float(h.max())],
+                 smoothed_terrain_min_max_m=[float(hb.min()), float(hb.max())],
+                 end_points=[P1, P2],
+                 path_profile_spacing_m=float(np.median(np.diff(x))))
     for pol in POLS:
         stats[f'{pol}_tf_grid'] = res[(pol, 'tf', 2)]['info']
         stats[f'{pol}_tf_time_s'] = res[(pol, 'tf', 2)]['time']
@@ -141,59 +280,62 @@ def main():
         stats[f'{pol}_st_grid'] = res[(pol, 'st', 2)]['info']
         stats[f'{pol}_st_time_s'] = res[(pol, 'st', 2)]['time']
         # where the TF field is not weak and the staircase field is defined (masked nodes give 10^30 dB)
-        reg = (above & (X > 250.0) & (Z < Z_TOP - 50.0) & (pl[ref_tf(pol)] < 160.0)
+        reg = (above & (X > 250.0) & (Z < Z_TOP - 50.0) & (pl[ref_tf(pol)] < PL_SHOWN)
                & (pl[ref_st(pol)] < 230.0))
         stats[f'{pol}_tf_convergence_1e-2_vs_1e-3'] = rt.difference_stats(pl[(pol, 'tf', 2)] - pl[ref_tf(pol)], reg)
         for lo, hi in ((0.0, 100.0), (100.0, 500.0), (500.0, 2500.0), (0.0, 2500.0)):
             m = reg & (agl >= lo) & (agl < hi)
             stats[f'{pol}_staircase_minus_tf_agl_{lo:.0f}_{hi:.0f}m'] = rt.difference_stats(
                 pl[ref_st(pol)] - pl[ref_tf(pol)], m)
-        for c in CUTS:
-            a, b = rt.height_agl(pl[ref_tf(pol)], zc, g, c), rt.height_agl(pl[ref_st(pol)], zc, g, c)
-            m = (xc > 250.0) & np.isfinite(a) & np.isfinite(b) & (a < 160.0) & (b < 230.0)
-            stats[f'{pol}_cut_{c:.0f}m'] = rt.difference_stats(b - a, m)
+    ph = phase_comparison(np.interp(load_fine(PHASE_RUNS[1])['x'], d0['tx'], d0['tz']))
+    stats['phase'] = ph['stats']
 
     # ------------------------------------------------------------------ figure
-    fig = plt.figure(figsize=(3.5, 4.7))
-    axm = [fig.add_axes([0.15, 0.85, 0.68, 0.115]), fig.add_axes([0.15, 0.67, 0.68, 0.115])]
-    cax = [fig.add_axes([0.85, 0.85, 0.03, 0.115]), fig.add_axes([0.85, 0.67, 0.03, 0.115])]
+    fig = plt.figure(figsize=(3.5, 4.25))
+    left, width, height = 0.15, 0.68, 0.259
+    bottoms = (0.694, 0.388, 0.082)
+    axm = [fig.add_axes([left, b, width, height]) for b in bottoms]
+    cax = [fig.add_axes([0.85, b, 0.03, height]) for b in bottoms]
     ref = pl[ref_tf('V')]
-    finite = np.where(ref < PL_RANGE[1] + 1.0, ref, np.nan)
-    vmin, vmax = PL_RANGE
-    pc = axm[0].pcolormesh(X / 1e3, Z / 1e3, np.where(above, finite, np.nan), cmap='turbo', vmin=vmin, vmax=vmax, shading='nearest', rasterized=True)
+    pc = axm[0].pcolormesh(X / 1e3, Z / 1e3, np.where(above, ref, np.nan), cmap='turbo', vmin=PL_RANGE[0], vmax=PL_RANGE[1],
+                           shading='nearest', rasterized=True)
     cb = fig.colorbar(pc, cax=cax[0])
     cb.set_label('path loss, dB')
     axm[0].set_title('(a) TF, V: path loss', loc='left')
-    d = pl[ref_st('V')] - ref
-    pc = axm[1].pcolormesh(X / 1e3, Z / 1e3, np.where(above & (ref < 180.0), d, np.nan), cmap='RdBu_r', vmin=-20, vmax=20,
-                           shading='nearest', rasterized=True)
+    pc = axm[1].pcolormesh(X / 1e3, Z / 1e3, np.where(above & (ref < PL_SHOWN), pl[ref_st('V')] - ref, np.nan),
+                           cmap='RdBu_r', vmin=-20, vmax=20, shading='nearest', rasterized=True)
     cb = fig.colorbar(pc, cax=cax[1], extend='both')
     cb.set_label('difference, dB')
     axm[1].set_title('(b) staircase $-$ TF, V', loc='left')
+
+    # (c): the phase of the cell on a diverging colour scale (red: the TF phase is the larger one), saturated
+    # beyond +-PHASE_RANGE; blended towards grey where the phase is not uniform in the cell; white outside
+    # the region of panel (b)
+    cmap = plt.get_cmap('RdBu_r')
+    norm = Normalize(-PHASE_RANGE, PHASE_RANGE)
+    rgb = cmap(norm(np.clip(np.degrees(ph['cell_dphi']), -PHASE_RANGE, PHASE_RANGE)))[..., :3]
+    coloured = np.clip(ph['coherence'] / PHASE_COHERENCE, 0.0, 1.0)[..., None]
+    rgb = coloured * rgb + (1 - coloured) * np.array([0.6, 0.6, 0.6])
+    rgb = np.where(ph['cell_shown'][..., None], rgb, 1.0)
+    extent_km = (0.0, ph['cell_dphi'].shape[0] * ph['stats']['cell_m'][0] / 1e3,
+                 0.0, ph['cell_dphi'].shape[1] * ph['stats']['cell_m'][1] / 1e3)
+    # imshow takes the rows as height and the columns as range; the cells are stored [range, height, RGB]
+    axm[2].imshow(rgb.transpose(1, 0, 2), extent=extent_km, origin='lower', aspect='auto', interpolation='nearest',
+                  rasterized=True)
+    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax[2], extend='both')
+    cb.set_label('phase difference, deg')
+    cb.set_ticks([-PHASE_RANGE, 0.0, PHASE_RANGE])
+    axm[2].set_title('(c) TF $-$ staircase: phase, V', loc='left')
     for ax in axm:
         ax.fill_between(xc / 1e3, 0.0, g / 1e3, color='0.15', lw=0)
         ax.set_xlim(0.0, x[-1] / 1e3)
         ax.set_ylim(0.0, 2.5)
-        ax.set_yticks([0.0, 1.0, 2.0])
+        ax.set_yticks([0.0, 0.5, 1.0, 1.5, 2.0])
         ax.set_ylabel('height, km')
     axm[0].tick_params(labelbottom=False)
-    axm[1].set_xlabel('range, km')
+    axm[1].tick_params(labelbottom=False)
+    axm[2].set_xlabel('range, km')
     stats['path_loss_range_db'] = list(PL_RANGE)
-    for k, c in enumerate(CUTS):
-        ax = fig.add_axes([0.15, (0.40, 0.125)[k], 0.72, 0.15])
-        for pol, col in (('V', 'C3'), ('H', 'C0')):
-            for solver, ls, lw, lab in (('tf', '-', 1.0, 'TF'), ('st', '--', 0.7, 'staircase')):
-                ax.plot(xc / 1e3, rt.height_agl(pl[(pol, solver, 3 if solver == 'tf' else 2)], zc, g, c), ls, color=col,
-                        lw=lw, label=f'{lab}, {pol}')
-        ax.set_title(f'({"cd"[k]}) path loss {c:.0f} m above the ground', loc='left')
-        ax.set_xlim(0.0, x[-1] / 1e3)
-        ax.set_ylim(PL_LO, PL_HI)
-        ax.set_xlabel('range, km')
-        ax.set_ylabel('path loss, dB')
-        ax.grid(alpha=0.3, lw=0.4)
-    handles, labels = fig.axes[-1].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='lower center', ncol=4, fontsize=6.5, frameon=False, handlelength=2.2,
-               columnspacing=1.0, handletextpad=0.5, borderaxespad=0.0)
     for ext in ('pdf', 'png'):
         fig.savefig(os.path.join(cw.FIGS, f'fig3_terrain_short.{ext}'))
     cw.save_json('fig3_terrain_short.json', stats)

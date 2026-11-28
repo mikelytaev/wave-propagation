@@ -39,6 +39,15 @@ def create_model(src, env, params):
     return create_rwp_tf_model(src, env, params)
 
 
+def output_nodes(model):
+    """Physical coordinates ``(x, z)`` of the output nodes of a TF model, as
+    ``output_metrics()`` of the model; the map is evaluated on the output levels only,
+    which keeps it cheap when the output has a column at every range step."""
+    eta = model.eta_computational_grid()[::model.z_grid_scale]
+    mt = model.terrain_map.metrics(np.asarray(model.x_output_grid()), eta)
+    return np.asarray(mt.x), np.asarray(mt.z)
+
+
 def march_tf(model, src, time_compiled=True):
     import jax.numpy as jnp
     from pywaveprop.rwp_field import TerrainFollowingRWPField
@@ -51,12 +60,38 @@ def march_tf(model, src, time_compiled=True):
         model.compute(init)
     with cw.Timer() as t:
         f = model.compute(init)
-    x_phys, z_phys = model.output_metrics()
+    x_phys, z_phys = output_nodes(model)
     field = TerrainFollowingRWPField(
         x_grid=model.x_output_grid(), z_grid=model._z_identity(model.eta_computational_grid()[::model.z_grid_scale]),
         freq_hz=src.freq_hz, field=f, x_phys=x_phys, z_phys=z_phys,
         terrain_x=model.terrain_map.x_fine, terrain_z=model.terrain_map.boundary_fine)
     return field, model, t.seconds
+
+
+def every_step_output(model):
+    """Copy of a TF model or of a staircase model that stores the field at every range
+    step instead of every ``x_grid_scale`` steps: the computational grid, the tables,
+    the reference wavenumber and the NLBC kernels are those of ``model``."""
+    from pywaveprop.helmholtz_jax import RationalHelmholtzPropagator
+    from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator
+    if isinstance(model, TerrainFollowingHelmholtzPropagator):
+        return TerrainFollowingHelmholtzPropagator(
+            order=model.order, beta=model.beta, dx_m=model.dx_m, dz_m=model.dz_m, x_n=model.x_n, z_n=model.z_n,
+            x_grid_scale=1, z_grid_scale=model.z_grid_scale, freq_hz=model.freq_hz, coefs=model.coefs_t,
+            tables=model.tables, terrain_map=model.terrain_map, lower_bc=model.lower_bc, upper_bc=model.upper_bc,
+            flux_order=model.flux_order, lower_impedance_alpha=model.lower_impedance_alpha,
+            impedance_closure=model.impedance_closure, x_min_m=model.x_min_m, approx_method=model.approx_method,
+            xi_bounds=model.xi_bounds, upper_nlbc_coefs=model.upper_nlbc_coefs)
+    impedance = model.lower_impedance
+    return RationalHelmholtzPropagator(
+        order=model.order, beta=model.beta, dx_m=model.dx_m, dz_m=model.dz_m, x_n=model.x_n, z_n=model.z_n,
+        x_grid_scale=1, z_grid_scale=model.z_grid_scale, freq_hz=model.freq_hz, wave_speed=model.wave_speed,
+        rho=model.rho, lower_terrain=model.lower_terrain, upper_terrain=model.upper_terrain, coefs=model.coefs_t,
+        lower_nlbc_coefs=model.lower_nlbc_coefs if model.has_lower_nlbc else None,
+        upper_nlbc_coefs=model.upper_nlbc_coefs, has_lower_nlbc=model.has_lower_nlbc,
+        approx_method=model.approx_method, xi_bounds=model.xi_bounds, lower_layer=model.lower_layer,
+        z_offset_m=model.z_offset_m, lower_impedance_alpha=None if impedance is None else impedance[0],
+        impedance_closure='compact' if impedance is None else impedance[1])
 
 
 def tf_twin(model, upper_bc):
@@ -86,11 +121,16 @@ def model_info(model, x_max):
                 x_grid_scale=int(model.x_grid_scale), z_grid_scale=int(model.z_grid_scale))
 
 
+def staircase_model(src, env, params):
+    """Package staircase model on the grid of its optimizer."""
+    from pywaveprop.rwp_jax import create_rwp_model
+    return create_rwp_model(src, env, params)
+
+
 def staircase_forward(src, env, params, h0, time_compiled=True):
     """Package staircase (its own optimizer grid) started from the same aperture as
     the TF solver: relative to the ground ``h0`` at the transmitter."""
-    from pywaveprop.rwp_jax import create_rwp_model
-    model = create_rwp_model(src, env, params)
+    model = staircase_model(src, env, params)
     if time_compiled:
         cw.march(model, src, h0)
     with cw.Timer() as t:

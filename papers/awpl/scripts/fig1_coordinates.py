@@ -23,12 +23,6 @@ import fig4_terrain_long as longr  # noqa: E402
 import slope_cases as sc  # noqa: E402
 
 
-def real_map(x, h, transition, smooth):
-    from pywaveprop.terrain_transform import OrthogonalTerrainMap
-    return OrthogonalTerrainMap(x, h, x_max_m=float(x[-1]), kind='half_space', transition_m=transition,
-                                z_ref_m=float(np.mean(h)), smoothing_m=smooth)
-
-
 def lines(tm, xi, eta):
     """Physical coordinates of the level curves (columns of ``x``, ``z``) and of the
     trajectories (rows)."""
@@ -77,8 +71,8 @@ def main():
                          z_top_m=c.z_top, exaggeration=ex, eta_step_m=40.0, xi_step_m=float(x[1, 0] - x[0, 0]))
 
     # (b), (c) Glen Shiel
-    xh, hh, tr_s, slope_s = short.setup()
-    tm_s = real_map(xh, hh, tr_s, short.SMOOTH)
+    xh, hh, tr_s, tm_s = short.setup()
+    slope_s = float(tm_s.max_slope_deg())
     lo, hi = 6.5e3, 12.5e3
     x, z = lines(tm_s, np.arange(lo, hi + 1e-6, 250.0), np.arange(0.0, 1.6e3 + 1e-6, 100.0))
     ax, ex = panel('b', (lo, hi), (0.2e3, 1.5e3))
@@ -100,8 +94,8 @@ def main():
                          slope_deg=slope_s, eta_step_m=200.0, xi_step_m=1000.0, exaggeration=ex)
 
     # (d) Inverness - Carlisle
-    xl, hl, tr_l, slope_l = longr.setup()
-    tm_l = real_map(xl, hl, tr_l, longr.SMOOTH)
+    xl, hl, tr_l, tm_l = longr.setup()
+    slope_l = float(tm_l.max_slope_deg())
     x, z = lines(tm_l, np.arange(0.0, xl[-1] + 1e-6, 10e3), np.arange(0.0, longr.Z_TOP - 200.0 + 1e-6, 400.0))
     ax, ex = panel('d', (0.0, xl[-1]), (0.0, 3.0e3))
     draw(ax, x, z, tm_l.x_fine, tm_l.boundary_fine, lw_level=0.5, lw_traj=0.4)

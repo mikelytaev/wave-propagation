@@ -47,19 +47,21 @@ TITLE = dict(dirichlet='(b) $u=0$ at 3 km', absorber_300='(c) absorbing layer, 3
 
 
 def setup():
+    """The raw profile ``(x, h)`` and the terrain map of the TF solver ``tm``."""
     x, h = cw.profile(NAME, P1, P2, n_points=1500)
     relief = float(h.max() - h.min())
     transition = max(2.0 * relief, 30.0 * cw.C0 / FREQ, 4.0 * SMOOTH)
     from pywaveprop.terrain_transform import OrthogonalTerrainMap
     tm = OrthogonalTerrainMap(x, h, x_max_m=float(x[-1]), kind='half_space', transition_m=transition,
                               z_ref_m=float(np.mean(h)), smoothing_m=SMOOTH)
-    return x, h, transition, float(tm.max_slope_deg())
+    return x, h, transition, tm
 
 
 def worker(variant):
     import json
     from pywaveprop.rwp_jax import RWPGaussSourceModel
-    x, h, transition, slope = setup()
+    x, h, transition, tm = setup()
+    slope = float(tm.max_slope_deg())
     env = cw.terrain_env(x, h, ground=None, grad=rt.GRAD, z_top=Z_TOP)          # PEC ground, H polarization
     src = RWPGaussSourceModel(freq_hz=FREQ, height_m=float(h[0]) + 30.0, beam_width_deg=BEAM, elevation_angle_deg=TILT,
                               polarization='H')

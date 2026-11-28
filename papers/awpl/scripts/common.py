@@ -187,10 +187,10 @@ def march(model, src, h0=0.0):
                     field=model.compute(init))
 
 
-def terrain_env(x, h, ground=None, grad=0.118, z_top=3000.0):
-    """Troposphere with the terrain ``(x, h)``, the standard refractivity gradient
-    ``grad`` (M-units/m) and an optional ``GroundMaterial``; the top of the domain of the
-    solver is at ``z_top`` (m ASL).
+def terrain_env(x, h, ground=None, grad=0.118, z_top=3000.0, terrain=None):
+    """Troposphere with the terrain ``(x, h)`` (or the given terrain model ``terrain``),
+    the standard refractivity gradient ``grad`` (M-units/m) and an optional
+    ``GroundMaterial``; the top of the domain of the solver is at ``z_top`` (m ASL).
 """
     from pywaveprop.helmholtz_jax import PiecewiseLinearTerrainModel
     from pywaveprop.rwp_jax import TroposphereModel, PiecewiseLinearNProfileModel
@@ -198,8 +198,9 @@ def terrain_env(x, h, ground=None, grad=0.118, z_top=3000.0):
     # linear and is extrapolated, so its top is put where this gives the top ``z_top``
     z = np.array([0.0, z_top / 1.1 - 1.0])
     nprof = PiecewiseLinearNProfileModel.create_from_M_profile(z, grad * z)
-    return TroposphereModel(N_profile=nprof, M0=0.0, slope=grad, terrain=PiecewiseLinearTerrainModel(x, h),
-                            ground_material=ground)
+    if terrain is None:
+        terrain = PiecewiseLinearTerrainModel(x, h)
+    return TroposphereModel(N_profile=nprof, M0=0.0, slope=grad, terrain=terrain, ground_material=ground)
 
 
 def path_loss(u, x, freq_hz):
