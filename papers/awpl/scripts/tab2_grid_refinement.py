@@ -6,6 +6,9 @@ level 3 the vertical step is halved once more for the staircase.  The TF solver 
 run on the grid of its optimizer for the precision 1e-3.  The reference wavenumber and
 the Pade (7,8) approximant are those of the base grid (except for the last row).
 
+The column of the nodes gives the number of nodes of the TF grid of every row (the TF
+solver is not run on the grid of the fourth row, but its grid has these steps).
+
     .venv/bin/python papers/awpl/scripts/tab2_grid_refinement.py [--rerun] [--jobs 4]
 
 Every (case, level) pair is computed by a worker process; the results are cached in
@@ -54,9 +57,13 @@ def worker(ci, li):
         if li <= 2:
             tf = c.tf(grid=(base['beta'], dx, deta))
             out['tf'] = dict(err=tf['err'], time=tf['time'], grid=tf['grid'])
+        else:                                 # the TF solver is not run here: the size of its grid only
+            x_n, z_n = c.tf_grid_size(dx, deta)
+            out['tf_grid'] = dict(dx=dx, deta=deta, x_n=x_n, z_n=z_n, nodes=x_n * z_n)
     with open(item_file(ci, li), 'w') as f:
         cw.json_dump(out, f)
-    tf_s = f"TF {out['tf']['err']:.3g} ({out['tf']['grid']['nodes'] / 1e6:.0f} M)" if 'tf' in out else 'TF -'
+    tf_s = f"TF {out['tf']['err']:.3g} ({out['tf']['grid']['nodes'] / 1e6:.0f} M)" if 'tf' in out else \
+        f"TF grid {out['tf_grid']['nodes'] / 1e6:.0f} M nodes" if 'tf_grid' in out else 'TF -'
     st_s = f"staircase {out['staircase']['err']:.3g} ({out['staircase']['grid']['nodes'] / 1e6:.0f} M)" if 'staircase' in out else ''
     print(f'[case {ci}, level {li}] {tf_s} | {st_s}', flush=True)
 
@@ -69,12 +76,12 @@ def table(results):
     lines = [r'\begin{tabular}{lrrrrrr}', r'\toprule',
              r'& \multicolumn{3}{c}{PEC, $\theta_s=20^\circ$, beam $10^\circ$} & \multicolumn{3}{c}{wet g., V, $\theta_s=10^\circ$}\\',
              r'\cmidrule(lr){2-4}\cmidrule(lr){5-7}',
-             r'grid & M nodes & TF & stair. & M nodes & TF & stair.\\', r'\midrule']
+             r'grid & nodes, $10^6$ & TF & stair. & nodes, $10^6$ & TF & stair.\\', r'\midrule']
     for li, lev in enumerate(LEVELS):
         cells = []
         for ci in sc.REFINE_CASES:
             r = results[(ci, li)]
-            nodes = (r['tf'] if 'tf' in r else r['staircase'])['grid']['nodes'] / 1e6
+            nodes = (r['tf']['grid'] if 'tf' in r else r['tf_grid'])['nodes'] / 1e6   # the TF grid of the row
             cells += [f'{nodes:.0f}', sci(r['tf']['err']) if 'tf' in r else '--', sci(r['staircase']['err']) if 'staircase' in r else '--']
         lines.append(f"{lev['name']} & " + ' & '.join(cells) + r'\\')
     lines += [r'\bottomrule', r'\end{tabular}']

@@ -40,12 +40,26 @@ def k_of(freq_hz):
 
 
 # --------------------------------------------------------------------------- data
+def despike(grid, half=3, jump=300.0):
+    """Elevation grid without the isolated cells that stick out of the tile set (single
+    cells thousands of metres high, also over the sea): a cell more than ``jump`` above
+    the median of its ``(2 half + 1)``-cell square is replaced by that median."""
+    from scipy.ndimage import median_filter
+    out = np.array(grid, dtype=float)
+    for _ in range(3):
+        med = median_filter(out, size=2 * half + 1, mode='nearest')
+        bad = out - med > jump
+        out[bad] = med[bad]
+    return out
+
+
 def profile(name, p1=None, p2=None, n_points=1500, resolution=0.0005):
     """Great-circle terrain profile ``x`` (m) and ``h`` (m ASL) of a path.
 
     Stored in ``scripts/data/profile_<name>.npz``.  When the file is missing, the
     elevation is sampled from SRTM-type tiles with the environment module of the
-    package (``p1``/``p2`` = (lat, lon) of the end points).
+    package (``p1``/``p2`` = (lat, lon) of the end points), as
+    ``get_troposphere_model`` does, after :func:`despike`.
     """
     ensure_dirs()
     path = os.path.join(DATA, f'profile_{name}.npz')
@@ -54,9 +68,14 @@ def profile(name, p1=None, p2=None, n_points=1500, resolution=0.0005):
             return d['x'], d['h']
     if p1 is None or p2 is None:
         raise FileNotFoundError(f'{path} not found and no end points given')
-    from pywaveprop.environment import get_troposphere_model
-    env = get_troposphere_model(p1[0], p1[1], p2[0], p2[1], n_points=n_points, resolution=resolution, use_landcover=False)
-    x, h = np.asarray(env.terrain.x_grid_m, float), np.asarray(env.terrain.height, float)
+    from pywaveprop.environment.models import GeoTerrain
+    from pywaveprop.environment.terrain import ElevationTileCache
+    bbox = (min(p1[1], p2[1]) - 0.01, min(p1[0], p2[0]) - 0.01, max(p1[1], p2[1]) + 0.01, max(p1[0], p2[0]) + 0.01)
+    tiles = ElevationTileCache(resolution=resolution).load(bbox)
+    terrain = GeoTerrain(lons=np.asarray(tiles.lons), lats=np.asarray(tiles.lats),
+                         grid=despike(np.maximum(np.asarray(tiles.grid, dtype=float), 0.0)))
+    x, h = terrain.profile(p1[1], p1[0], p2[1], p2[0], n_points=n_points)
+    x, h = np.asarray(x, float), np.asarray(h, float)
     np.savez_compressed(path, x=x, h=h, p1=p1, p2=p2)
     return x, h
 
@@ -283,3 +302,18 @@ class Timer:
 
     def __exit__(self, *exc):
         self.seconds = time.time() - self._t0
+
+
+# ------------------------------------------------------------------------ run times
+TIMING_CPU = 2                                 # the CPU core of the run times of the letter
+
+
+def pin_to_one_cpu():
+    """Puts the calling thread on one CPU core (Linux).  Give it as ``preexec_fn`` to
+    ``subprocess`` for a worker whose march is timed: the worker starts on that core, thus
+    all its threads stay on it, the thread pools of JAX and NumPy included.  On several
+    cores the march runs in bursts on many threads and its run time changes from one
+    session to the other."""
+    if hasattr(os, 'sched_setaffinity'):
+        cpus = sorted(os.sched_getaffinity(0))
+        os.sched_setaffinity(0, {cpus[min(TIMING_CPU, len(cpus) - 1)]})

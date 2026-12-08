@@ -3,10 +3,17 @@
 For every case (ground, polarization, slope, beam elevation) the terrain-following (TF)
 solver runs on the grid that its optimizer selects for the precision 1e-2 (Pade (7,8)),
 and the package staircase runs on the same grid (same steps, reference wavenumber and
-approximant).  The table lists the grid steps, the number of nodes, the run time and the
+approximant).  The table lists the steps, the number of nodes, the run time and the
 relative maximum error of both solvers.
 
-Run times are those of the compiled march (the second call), one case at a time::
+The number of nodes is the product of the numbers of columns and rows of the solver, in
+millions.  Both solvers have the same steps, but not the same domain: the domain of the TF
+solver starts to the left of x = 0 and ends 250 m past the end of the range, and its height
+is the height above ``z_ref``; the domain of the staircase is ``[0, x_max] x [0, z_top]``.
+
+Run times are those of the compiled march (the second call), one case at a time, with
+the worker on one CPU core (``common.pin_to_one_cpu``): the march of JAX on a CPU uses a
+thread pool, and its run time on several cores changes from one session to the other::
 
     .venv/bin/python papers/awpl/scripts/tab1_slope_cases.py [--rerun] [--only 0,5]
 
@@ -28,6 +35,7 @@ def case_file(i):
 
 
 def worker(i):
+    cw.pin_to_one_cpu()                         # a worker started by hand; the launched ones start on the core
     c = sc.SlopeCase(sc.CASES[i])
     tf, st = c.run()
     brief = lambda d: dict(err=d['err'], time=d['time'], grid=d['grid'])
@@ -54,10 +62,11 @@ def sci(v):
 
 
 def table(rows):
-    lines = [r'\begin{tabular}{lrrrccrrrrrrr}', r'\toprule',
-             r'& & & & & \multicolumn{5}{c}{terrain-following} & \multicolumn{3}{c}{staircase (same grid)}\\',
-             r'\cmidrule(lr){6-10}\cmidrule(lr){11-13}',
-             r'ground, pol. & $\theta_s$ & beam & refl. & $\Delta x$, m & $\Delta\eta$, m & M nodes & $t$, s & error & M nodes & $t$, s & error\\',
+    # the steps are those of both solvers; each solver has its own nodes, run time and error
+    lines = [r'\begin{tabular}{lrrrccrrrrrr}', r'\toprule',
+             r'& & & & & & \multicolumn{3}{c}{terrain-following} & \multicolumn{3}{c}{staircase (same grid)}\\',
+             r'\cmidrule(lr){7-9}\cmidrule(lr){10-12}',
+             r'ground, pol. & $\theta_s$ & beam & refl. & $\Delta x$, m & $\Delta\eta$, m & nodes, $10^6$ & $t$, s & error & nodes, $10^6$ & $t$, s & error\\',
              r'\midrule']
     for r in rows:
         cfg, tf, st = r['cfg'], r['tf'], r['staircase']
@@ -82,7 +91,7 @@ def main():
         only = [int(v) for v in args[args.index('--only') + 1].split(',')]
     todo = [i for i in range(len(sc.CASES)) if (only is None or i in only) and (rerun or not os.path.exists(case_file(i)))]
     for i in todo:                                   # one at a time: the run times must not overlap
-        subprocess.run([sys.executable, os.path.abspath(__file__), '--worker', str(i)], check=True)
+        subprocess.run([sys.executable, os.path.abspath(__file__), '--worker', str(i)], check=True, preexec_fn=cw.pin_to_one_cpu)
     if not all(os.path.exists(case_file(i)) for i in range(len(sc.CASES))):
         print('not all cases are computed; no table written')
         return

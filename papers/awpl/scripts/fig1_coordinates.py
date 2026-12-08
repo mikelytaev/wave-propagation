@@ -3,8 +3,8 @@
 Level curves ``eta = const`` (black), orthogonal trajectories ``xi = const`` (grey) and
 the top of the transition layer ``eta = L`` (dashed), above which the coordinates are
 Cartesian.  (a) The 20-degree slope of the slope examples (true aspect).  (b) Detail of
-the Glen Shiel path.  (c) The Glen Shiel path (18.9 km).  (d) The Inverness-Carlisle
-path (298 km).  The real-terrain panels are vertically exaggerated.
+the Wuyi Mountains path.  (c) The Wuyi Mountains path (18.5 km).  (d) The first 50 km of the
+Mount Tiantai--Zhoushan path (180 km).  The real-terrain panels are vertically exaggerated.
 
     .venv/bin/python papers/awpl/scripts/fig1_coordinates.py
 
@@ -70,21 +70,21 @@ def main():
     info['slope'] = dict(slope_deg=c.cfg['slope'], transition_m=tm.L, z_ref_m=tm.z_off, x_min_m=c.x_min, x_max_m=c.x_max,
                          z_top_m=c.z_top, exaggeration=ex, eta_step_m=40.0, xi_step_m=float(x[1, 0] - x[0, 0]))
 
-    # (b), (c) Glen Shiel
+    # (b), (c) Wuyi Mountains: the detail shows the crest in front of the antenna and the descent to the valley
     xh, hh, tr_s, tm_s = short.setup()
     slope_s = float(tm_s.max_slope_deg())
-    lo, hi = 6.5e3, 12.5e3
-    x, z = lines(tm_s, np.arange(lo, hi + 1e-6, 250.0), np.arange(0.0, 1.6e3 + 1e-6, 100.0))
-    ax, ex = panel('b', (lo, hi), (0.2e3, 1.5e3))
+    lo, hi = 0.0, 5.0e3
+    x, z = lines(tm_s, np.arange(lo, hi + 1e-6, 250.0), np.arange(0.0, 1.0e3 + 1e-6, 100.0))
+    ax, ex = panel('b', (lo, hi), (0.15e3, 1.0e3))
     m = (tm_s.x_fine >= lo) & (tm_s.x_fine <= hi)
     draw(ax, x, z, tm_s.x_fine[m], tm_s.boundary_fine[m], lw_level=0.5, lw_traj=0.45)
     ax.set_title(f'(b) detail of (c), $\\times{ex:.1f}$', loc='left', fontsize=7, pad=3)
     ax.set_xlabel('range, km')
     ax.set_ylabel('height, km')
-    info['short_detail'] = dict(x_range_m=[lo, hi], z_range_m=[0.2e3, 1.5e3], eta_step_m=100.0, xi_step_m=250.0, exaggeration=ex)
+    info['short_detail'] = dict(x_range_m=[lo, hi], z_range_m=[0.15e3, 1.0e3], eta_step_m=100.0, xi_step_m=250.0, exaggeration=ex)
 
     x, z = lines(tm_s, np.arange(0.0, xh[-1] + 1e-6, 1000.0), np.arange(0.0, short.Z_TOP - 100.0 + 1e-6, 200.0))
-    ax, ex = panel('c', (0.0, xh[-1]), (0.0, 2.5e3))
+    ax, ex = panel('c', (0.0, xh[-1]), (0.0, short.Z_TOP))
     draw(ax, x, z, tm_s.x_fine, tm_s.boundary_fine, lw_level=0.5, lw_traj=0.4)
     ax.axhline((tm_s.eta_lab + tm_s.z_off) / 1e3, color='C3', lw=0.7, ls=(0, (3, 1.5)))
     ax.set_title(f'(c) {xh[-1] / 1e3:.1f}-km path, $\\times{ex:.0f}$', loc='left', fontsize=7, pad=3)
@@ -93,18 +93,21 @@ def main():
     info['short'] = dict(range_m=float(xh[-1]), transition_m=tr_s, smoothing_m=short.SMOOTH, z_ref_m=float(tm_s.z_off),
                          slope_deg=slope_s, eta_step_m=200.0, xi_step_m=1000.0, exaggeration=ex)
 
-    # (d) Inverness - Carlisle
+    # (d) Mount Tiantai - Zhoushan: the first 50 km, the mountains under the beam, up to the transition layer
     xl, hl, tr_l, tm_l = longr.setup()
     slope_l = float(tm_l.max_slope_deg())
-    x, z = lines(tm_l, np.arange(0.0, xl[-1] + 1e-6, 10e3), np.arange(0.0, longr.Z_TOP - 200.0 + 1e-6, 400.0))
-    ax, ex = panel('d', (0.0, xl[-1]), (0.0, 3.0e3))
-    draw(ax, x, z, tm_l.x_fine, tm_l.boundary_fine, lw_level=0.5, lw_traj=0.4)
+    hi = 50e3
+    x, z = lines(tm_l, np.arange(0.0, hi + 1e-6, 4e3), np.arange(0.0, longr.Z_TOP - 200.0 + 1e-6, 250.0))
+    ax, ex = panel('d', (0.0, hi), (0.0, longr.Z_TOP))
+    m = (tm_l.x_fine >= 0.0) & (tm_l.x_fine <= hi)
+    draw(ax, x, z, tm_l.x_fine[m], tm_l.boundary_fine[m], lw_level=0.5, lw_traj=0.4)
     ax.axhline((tm_l.eta_lab + tm_l.z_off) / 1e3, color='C3', lw=0.7, ls=(0, (3, 1.5)))
-    ax.set_title(f'(d) {xl[-1] / 1e3:.0f}-km path, $\\times{ex:.0f}$', loc='left', fontsize=7, pad=3)
+    ax.set_title(f'(d) {round(float(xl[-1]) / 5e3) * 5:.0f}-km path, first {hi / 1e3:.0f} km, $\\times{ex:.0f}$', loc='left', fontsize=7,
+                 pad=3)
     ax.set_xlabel('range, km')
     ax.set_ylabel('height, km')
-    info['long'] = dict(range_m=float(xl[-1]), transition_m=tr_l, smoothing_m=longr.SMOOTH, z_ref_m=float(tm_l.z_off),
-                        slope_deg=slope_l, eta_step_m=400.0, xi_step_m=10e3, exaggeration=ex)
+    info['long'] = dict(range_m=float(xl[-1]), shown_range_m=[0.0, hi], transition_m=tr_l, smoothing_m=longr.SMOOTH,
+                        z_ref_m=float(tm_l.z_off), slope_deg=slope_l, eta_step_m=250.0, xi_step_m=4e3, exaggeration=ex)
     for ext in ('pdf', 'png'):
         fig.savefig(os.path.join(cw.FIGS, f'fig1_coordinates.{ext}'))
     cw.save_json('fig1_coordinates.json', info)

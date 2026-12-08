@@ -1,20 +1,23 @@
-"""Fig. 3: short-range real terrain (18.9 km): terrain-following (TF) solver against the
-package staircase.
+"""Fig. 3: short-range real terrain (18.5 km): terrain-following (TF) solver against
+the package staircase.
 
-A 100 MHz antenna stands 30 m above the ground on a mountain flank in Glen Shiel
-(Scottish Highlands, 57.100 N 5.350 W) and radiates a 10-degree beam tilted 3 degrees
-up along the great circle to 57.150 N 5.050 W.  The ground rises in front of the
-antenna, then falls to the glen floor and rises again to the opposite ridge (948 m).
-Both solvers use the same terrain, smoothed with a Gaussian of 100 m (the raw samples
-are at 657 m at the antenna, the smoothed ground 18 m higher), and the same antenna
-pattern, 30 m above that smoothed ground.  The ground is wet (eps = 25, sigma = 0.02
-S/m); the troposphere is standard (``dM/dz = 0.118`` M-units/m).  H and V polarization.
+A 100 MHz antenna stands 30 m above the ground on a mountain flank in the Wuyi
+Mountains (Fujian, China, 27.568 N 118.261 E) and radiates a 10-degree beam tilted
+3 degrees up along the great circle to 27.686 N 118.129 E.  The ground rises in
+front of the antenna to a crest (about 800 m at 1.1 km), falls to a valley (about
+215 m at 8 km) and rises again to a ridge (about 715 m at 15.8 km).  Both solvers
+use the same terrain, smoothed with a Gaussian of 100 m, and the same antenna
+pattern, 30 m above the smoothed ground.  The relief (606 m) sets the transition
+layer of the TF coordinates (1.2 km), so the top of the domain is at 2 km.  The
+ground is wet (eps = 25, sigma = 0.02 S/m); the troposphere is standard
+(``dM/dz = 0.118`` M-units/m).  H and V polarization.
 
 * TF: aperture beam + tilt + maximum slope (near the ground the coordinate lines follow
   the terrain), on the raw samples (its map smooths them); staircase: aperture beam +
   tilt + twice the maximum slope (rays reflected by the slopes), on the smoothed terrain
   sampled every 5 m.  Each on the grid of its optimizer.
-* Both at the precision 1e-2 on the grid of their optimizer (the compiled march is timed).
+* Both at the precision 1e-2 on the grid of their optimizer (the compiled march is timed,
+  on one CPU core).
 * The TF solver also at the precision 1e-3 (convergence check; the maps of the figure use
   this run).
 * Phase comparison: TF (1e-3), staircase (1e-2) and TF (1e-2), V polarization, with the
@@ -23,9 +26,9 @@ S/m); the troposphere is standard (``dM/dz = 0.118`` M-units/m).  H and V polari
   staircase and psi = u exp(i beta xi) for the TF solver, where xi is the coordinate of
   the trajectory (it differs from the range x in the terrain-following layer) and beta
   differs between the two.  The phases of the full fields are therefore compared on the
-  grid of the staircase (5 m x 1 m), the TF envelope and its reference xi being
-  interpolated linearly (the real and the imaginary parts separately: a wrapped phase
-  cannot be interpolated).
+  grid of the staircase, the TF envelope and its reference xi being interpolated
+  linearly (the real and the imaginary parts separately: a wrapped phase cannot be
+  interpolated).
 
     .venv/bin/python papers/awpl/scripts/fig3_terrain_short.py [--rerun] [--worker POL_SOLVER_DIGIT[_fine]]
 
@@ -43,16 +46,18 @@ import numpy as np  # noqa: E402
 import common as cw  # noqa: E402
 import real_terrain as rt  # noqa: E402
 
-NAME = 'glenshiel'
-P1, P2 = (57.10, -5.35), (57.15, -5.05)
+NAME = 'wuyi'
+P1, P2 = (27.56818, 118.26141), (27.68576, 118.12855)
 FREQ = 100e6
 BEAM, TILT = 10.0, -3.0            # tilt: 3 degrees up (package convention: negative = up)
 ANT_AGL = 30.0                     # the antenna above the smoothed ground (m)
-Z_TOP = 2500.0                     # m ASL
+Z_TOP = 2000.0                     # m ASL: above the transition layer (1.2 km) of the 606 m relief
 SMOOTH = 100.0                     # Gaussian smoothing of the terrain (m)
 DX_OUT, DZ_OUT = 25.0, 1.0         # output steps (m)
 PL_RANGE = (80.0, 180.0)           # colour range of the path-loss map (dB)
 PL_SHOWN = 160.0                   # panels (b) and (c) show where the TF path loss is below this (dB): the region of the statistics
+NEAR_X = 4000.0                    # the rays that the slope in front of the antenna reflects stay within this range of it (m)
+LARGE_DB = 10.0                    # a path-loss difference of the two solvers above this (dB) is large
 POLS = ('V', 'H')
 RUNS = [(pol, 'tf', 3) for pol in POLS] + [(pol, solver, 2) for pol in POLS for solver in ('tf', 'st')]
 PHASE_RUNS = [('V', 'tf', 3), ('V', 'st', 2), ('V', 'tf', 2)]   # the third: TF against itself (reference)
@@ -81,10 +86,14 @@ def smoothed_terrain(x, tm, step=5.0):
 
 
 def run_file(pol, solver, digit, fine=False):
-    return os.path.join(cw.CACHE, f'fig3_short_{pol}_{solver}_{digit}{"_fine" if fine else ""}.npz')
+    """Cache file of a run; the name includes the path, so that a run is never reused
+    for another terrain."""
+    return os.path.join(cw.CACHE, f'fig3_short_{NAME}_{pol}_{solver}_{digit}{"_fine" if fine else ""}.npz')
 
 
 def worker(pol, solver, digit, fine=False):
+    if digit == 2 and not fine:                   # the timed runs: a worker started by hand; the launched ones start on the core
+        cw.pin_to_one_cpu()
     from pywaveprop.rwp_jax import RWPGaussSourceModel
     x, h, transition, tm = setup()
     slope = float(tm.max_slope_deg())
@@ -244,8 +253,9 @@ def main():
     cw.ensure_dirs()
 
     def compute(run, fine):                           # one at a time: the run times must not overlap
+        # the timed runs are on one CPU core (``common.pin_to_one_cpu``), as the run times of Table I
         subprocess.run([sys.executable, '-u', os.path.abspath(__file__), '--worker', '_'.join(map(str, run)) + ('_fine' if fine else '')],
-                       check=True)
+                       check=True, preexec_fn=cw.pin_to_one_cpu if (run[2] == 2 and not fine) else None)
     rerun = '--rerun' in args
     for r in [r for r in RUNS if rerun or not os.path.exists(run_file(*r))]:
         compute(r, False)
@@ -268,7 +278,10 @@ def main():
                  transition_m=transition, range_km=float(x[-1] / 1e3), antenna_agl_m=ANT_AGL,
                  antenna_asl_m=float(tm.boundary(np.zeros(1))[0]) + ANT_AGL, raw_ground_at_antenna_m=float(h[0]),
                  smoothed_ground_at_antenna_m=float(tm.boundary(np.zeros(1))[0]),
-                 smoothed_terrain_at_km_m=[float(tm.boundary(np.array([v]))[0]) for v in (0.0, 500.0, 1000.0, 2000.0, 3000.0, 5000.0)],
+                 smoothed_terrain_at_m=[float(tm.boundary(np.array([v]))[0]) for v in
+                                        (0.0, 250.0, 500.0, 750.0, 1000.0, 1140.0, 1500.0, 2000.0, 2500.0, 3000.0, 4000.0, 5000.0,
+                                         6000.0, 7000.0, 8000.0, 8325.0, 9000.0, 10000.0, 11000.0, 12000.0, 13000.0, 14000.0, 15000.0,
+                                         15500.0, 15825.0, 17000.0, 18000.0, 18500.0)],
                  raw_terrain_min_max_m=[float(h.min()), float(h.max())],
                  smoothed_terrain_min_max_m=[float(hb.min()), float(hb.max())],
                  end_points=[P1, P2],
@@ -283,17 +296,26 @@ def main():
         reg = (above & (X > 250.0) & (Z < Z_TOP - 50.0) & (pl[ref_tf(pol)] < PL_SHOWN)
                & (pl[ref_st(pol)] < 230.0))
         stats[f'{pol}_tf_convergence_1e-2_vs_1e-3'] = rt.difference_stats(pl[(pol, 'tf', 2)] - pl[ref_tf(pol)], reg)
-        for lo, hi in ((0.0, 100.0), (100.0, 500.0), (500.0, 2500.0), (0.0, 2500.0)):
+        for lo, hi in ((0.0, 100.0), (100.0, 500.0), (500.0, Z_TOP), (0.0, Z_TOP)):
             m = reg & (agl >= lo) & (agl < hi)
             stats[f'{pol}_staircase_minus_tf_agl_{lo:.0f}_{hi:.0f}m'] = rt.difference_stats(
                 pl[ref_st(pol)] - pl[ref_tf(pol)], m)
+        # the rays that the slope in front of the antenna reflects (the large differences) and the rest of the path
+        dst = pl[ref_st(pol)] - pl[ref_tf(pol)]
+        big = reg & (np.abs(dst) > LARGE_DB)
+        stats[f'{pol}_large_difference'] = dict(threshold_db=LARGE_DB, n=int(big.sum()), fraction_of_region=float(big.sum() / reg.sum()),
+                                                x_max_km=float(X[big].max() / 1e3) if big.any() else 0.0,
+                                                x_of_max_km=float(X[reg][np.argmax(np.abs(dst[reg]))] / 1e3))
+        far = reg & (X > NEAR_X)
+        stats[f'{pol}_staircase_minus_tf_beyond_{NEAR_X / 1e3:.0f}km'] = rt.difference_stats(dst, far)
+        stats[f'{pol}_staircase_minus_tf_beyond_{NEAR_X / 1e3:.0f}km_agl_0_100m'] = rt.difference_stats(dst, far & (agl < 100.0))
     ph = phase_comparison(np.interp(load_fine(PHASE_RUNS[1])['x'], d0['tx'], d0['tz']))
     stats['phase'] = ph['stats']
 
     # ------------------------------------------------------------------ figure
-    fig = plt.figure(figsize=(3.5, 4.25))
-    left, width, height = 0.15, 0.68, 0.259
-    bottoms = (0.694, 0.388, 0.082)
+    fig = plt.figure(figsize=(3.5, 4.5))
+    left, width, height = 0.15, 0.68, 0.25
+    bottoms = (0.72, 0.40, 0.08)
     axm = [fig.add_axes([left, b, width, height]) for b in bottoms]
     cax = [fig.add_axes([0.85, b, 0.03, height]) for b in bottoms]
     ref = pl[ref_tf('V')]
@@ -329,8 +351,8 @@ def main():
     for ax in axm:
         ax.fill_between(xc / 1e3, 0.0, g / 1e3, color='0.15', lw=0)
         ax.set_xlim(0.0, x[-1] / 1e3)
-        ax.set_ylim(0.0, 2.5)
-        ax.set_yticks([0.0, 0.5, 1.0, 1.5, 2.0])
+        ax.set_ylim(0.0, Z_TOP / 1e3)
+        ax.set_yticks(np.arange(0.0, Z_TOP / 1e3, 0.5))
         ax.set_ylabel('height, km')
     axm[0].tick_params(labelbottom=False)
     axm[1].tick_params(labelbottom=False)

@@ -7,7 +7,7 @@
 #
 # PYTHON is the interpreter with the project environment (default: .venv/bin/python of the
 # repository).  Each script caches its numerical runs in scripts/cache and reuses them;
-# give --rerun to a script to recompute them.  The run times of Table I and of Fig. 4 are
+# give --rerun to a script to recompute them.  The run times of Table I and of Fig. 3 are
 # measured one run at a time: build.sh runs the scripts one after the other.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

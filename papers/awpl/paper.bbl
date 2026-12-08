@@ -57,19 +57,6 @@ N.~Zhang and Y.~Long, ``A new error analysis based on the {$Q$}-operator for
   shift-map parabolic equation and application to long-range propagation,''
   \emph{IEEE Antennas Wireless Propag. Lett.}, 2026, early Access.
 
-\bibitem{lytaev2020selection}
-M.~S. Lytaev, ``Automated selection of the computational parameters for the
-  higher-order parabolic equation numerical methods,'' in \emph{Computational
-  Science and Its Applications -- ICCSA 2020}, ser. Lecture Notes in Computer
-  Science, vol. 12249.\hskip 1em plus 0.5em minus 0.4em\relax Springer, 2020,
-  pp. 296--311.
-
-\bibitem{lytaev2026mesh}
-------, ``Mesh optimization for rational approximations of the one-way
-  {Helmholtz} equation in inhomogeneous media,'' \emph{Numerical Methods and
-  Programming (Vychislitel'nye Metody i Programmirovanie)}, vol.~27, no.~2, pp.
-  302--316, 2026.
-
 \bibitem{collins1991energy}
 M.~D. Collins and E.~K. Westwood, ``A higher-order energy-conserving parabolic
   equation for range-dependent ocean depth, sound speed, and density,''
@@ -88,5 +75,18 @@ G.~D. Dockery and J.~R. Kuttler, ``An improved impedance-boundary algorithm for
 \bibitem{pywaveprop}
 M.~S. Lytaev, ``{PyWaveProp}: Wave propagation framework for {Python},''
   \url{https://github.com/mikelytaev/wave-propagation}, 2026.
+
+\bibitem{lytaev2020selection}
+------, ``Automated selection of the computational parameters for the
+  higher-order parabolic equation numerical methods,'' in \emph{Computational
+  Science and Its Applications -- ICCSA 2020}, ser. Lecture Notes in Computer
+  Science, vol. 12249.\hskip 1em plus 0.5em minus 0.4em\relax Springer, 2020,
+  pp. 296--311.
+
+\bibitem{lytaev2026mesh}
+------, ``Mesh optimization for rational approximations of the one-way
+  {Helmholtz} equation in inhomogeneous media,'' \emph{Numerical Methods and
+  Programming (Vychislitel'nye Metody i Programmirovanie)}, vol.~27, no.~2, pp.
+  302--316, 2026.
 
 \end{thebibliography}

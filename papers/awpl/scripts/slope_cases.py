@@ -127,12 +127,16 @@ class SlopeCase:
                     grid=dict(beta=float(p.beta), dx=float(p.dx_m), deta=float(p.dz_m), x_n=int(p.x_n), z_n=int(p.z_n),
                               order=list(p.order), nodes=int(p.x_n * p.z_n), precision=precision))
 
+    def tf_grid_size(self, dx, deta):
+        """Numbers of columns and rows of the terrain-following grid of the steps ``dx``
+        and ``deta`` (the grid of ``_tf_on_grid``)."""
+        return int(np.ceil(self.xi_span / dx)) + 1, int(np.ceil(self.z_size / deta)) + 1
+
     def _tf_on_grid(self, beta, dx, deta):
         """The terrain-following propagator on a prescribed grid (NLBC on top)."""
         import jax.numpy as jnp  # noqa: F401
         from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator
-        x_n = int(np.ceil(self.xi_span / dx)) + 1
-        z_n = int(np.ceil(self.z_size / deta)) + 1
+        x_n, z_n = self.tf_grid_size(dx, deta)
         tables = TerrainFollowingHelmholtzPropagator.build_tables(self.tmap, self.med, beta=beta, dxi=dx, deta=deta,
                                                                   x_n=x_n, z_n=z_n)
         return TerrainFollowingHelmholtzPropagator(

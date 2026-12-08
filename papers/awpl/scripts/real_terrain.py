@@ -18,18 +18,30 @@ import common as cw  # noqa: E402
 GRAD = 0.118
 
 
-def tf_params(x_max, z_top, aperture, dx_out, dz_out, smooth, transition, precision=1e-2):
+def tf_params(x_max, z_top, aperture, dx_out, dz_out, smooth, transition, precision=1e-2, upper_bc='nlbc'):
     """Parameters of the TF front-end: the domain top is at ``z_top`` (m ASL), the
-    aperture is given explicitly (no widening by the terrain slope)."""
+    aperture is given explicitly (no widening by the terrain slope); ``upper_bc`` is
+    the condition on the top: ``'nlbc'`` or ``'dirichlet'`` (``u = 0``, a hard top)."""
     from pywaveprop.rwp_jax import RWPComputationalParams
     p = RWPComputationalParams(max_range_m=float(x_max), max_height_m=float(z_top), max_angle_deg=float(aperture),
                                dx_m=float(dx_out), dz_m=float(dz_out))
     p.precision = precision
     p.terrain_method = 'transform'
+    p.terrain_upper_bc = upper_bc
     p.terrain_smoothing_m = float(smooth)
     p.terrain_transition_m = float(transition)
     p.terrain_slope_aperture = False
     return p
+
+
+def land_sea_material(x, h, land='wet', sea='sea'):
+    """One ``GroundMaterial`` per terrain sample of a path over land and sea: the class
+    ``sea`` of ``cw.GROUNDS`` where the elevation is zero, ``land`` elsewhere.  The
+    terrain-following solver imposes the Leontovich condition with it column by column."""
+    from pywaveprop.rwp_jax import GroundMaterial
+    on_land = np.asarray(h, dtype=float) > 0.0
+    return GroundMaterial(eps=np.where(on_land, cw.GROUNDS[land].real, cw.GROUNDS[sea].real),
+                          sigma=np.where(on_land, cw.GROUNDS[land].imag, cw.GROUNDS[sea].imag) / 60.0)   # at 300 MHz
 
 
 def create_model(src, env, params):
@@ -92,19 +104,6 @@ def every_step_output(model):
         approx_method=model.approx_method, xi_bounds=model.xi_bounds, lower_layer=model.lower_layer,
         z_offset_m=model.z_offset_m, lower_impedance_alpha=None if impedance is None else impedance[0],
         impedance_closure='compact' if impedance is None else impedance[1])
-
-
-def tf_twin(model, upper_bc):
-    """Copy of a TF model with another condition on the top (same grid, tables and
-    ground condition): ``'dirichlet'`` puts ``u = 0`` on the top node."""
-    from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator
-    return TerrainFollowingHelmholtzPropagator(
-        order=model.order, beta=model.beta, dx_m=model.dx_m, dz_m=model.dz_m, x_n=model.x_n, z_n=model.z_n,
-        x_grid_scale=model.x_grid_scale, z_grid_scale=model.z_grid_scale, freq_hz=model.freq_hz,
-        tables=model.tables, terrain_map=model.terrain_map, lower_bc=model.lower_bc, upper_bc=upper_bc,
-        flux_order=model.flux_order, lower_impedance_alpha=model.lower_impedance_alpha,
-        impedance_closure=model.impedance_closure, x_min_m=model.x_min_m, approx_method=model.approx_method,
-        xi_bounds=model.xi_bounds)
 
 
 def model_info(model, x_max):
@@ -170,4 +169,4 @@ def difference_stats(diff, mask):
     if d.size == 0:
         return dict(n=0)
     return dict(n=int(d.size), median_abs_db=float(np.median(np.abs(d))), p90_abs_db=float(np.percentile(np.abs(d), 90)),
-                mean_db=float(d.mean()), max_abs_db=float(np.abs(d).max()))
+                median_db=float(np.median(d)), mean_db=float(d.mean()), max_abs_db=float(np.abs(d).max()))
