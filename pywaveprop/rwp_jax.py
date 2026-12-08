@@ -42,6 +42,7 @@ class RWPComputationalParams:
     terrain_beta_mode = 'global'  # 'transform': 'global' or 'column' (one reference wavenumber per class of columns)
     terrain_beta_classes = 16  # 'transform', terrain_beta_mode='column': number of column classes
     terrain_absorb_m = None  # 'transform': absorbing layer on top with a Dirichlet condition instead of the NLBC
+    terrain_upper_bc = 'nlbc'  # 'transform': upper boundary of the domain without an absorbing layer: 'nlbc' or 'dirichlet' (a hard top)
     terrain_absorb_stretch = True  # 'transform': stretched vertical grid in the absorbing layer
     terrain_upper_stretch = False  # 'transform': coarser vertical grid above the distorted layer (NLBC on top)
     dx_m: float = None
@@ -320,7 +321,12 @@ class GroundMaterial:
     """Simple frequency-independent ground material described by relative
     permittivity and conductivity (S/m). Used for the lower nonlocal boundary
     condition of the JAX RWP propagator; with a terrain (the staircase) it is
-    the Leontovich condition on the ground node of every column."""
+    the Leontovich condition on the ground node of every column.
+
+    ``eps`` and ``sigma`` may be arrays with one value per terrain sample
+    (``terrain.x_grid_m``): a range-dependent ground, which the
+    terrain-following solver (``terrain_method='transform'``) imposes column
+    by column."""
     eps: float = 1.0
     sigma: float = 0.0
 
@@ -887,6 +893,9 @@ def _create_rwp_spectral_model(cls, src: RWPGaussSourceModel, env: TroposphereMo
     if getattr(env, 'sea_roughness', None) is not None:
         raise NotImplementedError("sea_roughness needs the angle-dependent lower nonlocal BC; "
                                   "use approx_method='pade' or 'ratinterp'")
+    if _range_dependent_ground(env):
+        raise NotImplementedError('a range-dependent ground_material (one material per terrain sample) is '
+                                  "implemented for the terrain-following solver only (terrain_method='transform')")
     params, kz_max, k_bounds, _, lower_layer, mesh_params = _rwp_model_setup(src, env, params)
     if env.ground_material is not None:
         k0 = 2 * fm.pi * src.freq_hz / 3E8
@@ -1069,6 +1078,21 @@ def _terrain_samples(terrain):
     return np.asarray(terrain.x_grid_m, dtype=float), np.asarray(terrain.height, dtype=float)
 
 
+def _range_dependent_ground(env) -> bool:
+    """Whether ``env.ground_material`` holds one material per terrain sample."""
+    material = getattr(env, 'ground_material', None)
+    return material is not None and np.ndim(material.complex_permittivity(1e9)) > 0
+
+
+def _ground_impedance_alphas(k0, x_grid, eps_ground, polarization):
+    """Leontovich coefficient of every terrain sample of a range-dependent ground."""
+    eps_ground = np.asarray(eps_ground, dtype=complex)
+    if eps_ground.shape != np.asarray(x_grid).shape:
+        raise ValueError(f'a range-dependent ground_material needs one material per terrain sample: '
+                         f'{eps_ground.size} materials for {np.asarray(x_grid).size} samples')
+    return np.array([impedance_alpha(k0, eps, polarization) for eps in eps_ground])
+
+
 def create_rwp_tf_model(src: RWPGaussSourceModel, env: TroposphereModel, params: RWPComputationalParams):
     """Rational propagator in orthogonal terrain-following coordinates
     (``params.terrain_method = 'transform'``), see
@@ -1076,9 +1100,14 @@ def create_rwp_tf_model(src: RWPGaussSourceModel, env: TroposphereModel, params:
 
     The ground is perfectly conducting (Dirichlet (H) or Neumann (V) condition
     on the terrain) or, when ``env.ground_material`` is given, the Leontovich
-    impedance condition ``d psi / dn + alpha psi = 0`` along the terrain normal.  ``params.max_height_m`` is the physical height of the
-    upper boundary; the maximum propagation angle is raised by twice the
-    maximum terrain slope (rays reflected by the slopes).
+    impedance condition ``d psi / dn + alpha psi = 0`` along the terrain normal,
+    with one material along the whole terrain or one per terrain sample (a
+    range-dependent ground, e.g. land and sea).  ``params.max_height_m`` is the
+    physical height of the upper boundary.  It carries the NLBC
+    (``params.terrain_upper_bc``), ``u = 0`` (``'dirichlet'``) or an absorbing
+    layer with ``u = 0`` on top (``params.terrain_absorb_m``).  The maximum
+    propagation angle is raised by twice the maximum terrain slope (rays
+    reflected by the slopes).
     """
     if params.approx_method not in ('pade', 'ratinterp'):
         raise NotImplementedError("terrain_method='transform' is implemented for the rational propagator")
@@ -1123,9 +1152,15 @@ def create_rwp_tf_model(src: RWPGaussSourceModel, env: TroposphereModel, params:
     ws = ProxyWaveSpeedModel(env)
     k0 = 2 * np.pi * src.freq_hz
     if env.ground_material is not None:
-        bc = dict(lower_bc='impedance', lower_impedance_alpha=impedance_alpha(
-            2 * fm.pi * src.freq_hz / 3E8, env.ground_material.complex_permittivity(src.freq_hz),
-            src.polarization))
+        k_wave = 2 * fm.pi * src.freq_hz / 3E8
+        eps_ground = env.ground_material.complex_permittivity(src.freq_hz)
+        if np.ndim(eps_ground) > 0:       # range-dependent ground: the Leontovich coefficient of every terrain sample
+            alpha_x = _ground_impedance_alphas(k_wave, x_t, eps_ground, src.polarization)
+            lower_alpha = lambda x_ground: np.interp(x_ground, x_t, alpha_x.real) \
+                + 1j * np.interp(x_ground, x_t, alpha_x.imag)
+        else:
+            lower_alpha = impedance_alpha(k_wave, eps_ground, src.polarization)
+        bc = dict(lower_bc='impedance', lower_impedance_alpha=lower_alpha)
     else:
         bc = dict(lower_bc='dirichlet' if src.polarization.upper() == 'H' else 'neumann')
 
@@ -1142,7 +1177,7 @@ def create_rwp_tf_model(src: RWPGaussSourceModel, env: TroposphereModel, params:
         upper_stretch_start_m=getattr(params, 'terrain_upper_stretch_start_m', None),
         upper_stretch_ramp_m=getattr(params, 'terrain_upper_stretch_ramp_m', None),
         upper_stretch_s_top=getattr(params, 'terrain_upper_stretch_s_top', None),
-        upper_bc='dirichlet' if params.terrain_absorb_m else 'nlbc', **bc)
+        upper_bc='dirichlet' if params.terrain_absorb_m else params.terrain_upper_bc, **bc)
 
 
 def rwp_tf_forward_task(src: RWPGaussSourceModel, env: TroposphereModel,
@@ -1204,6 +1239,11 @@ def create_rwp_model(src: RWPGaussSourceModel, env: TroposphereModel, params: RW
         return create_rwp_rassf_model(src, env, params)
     if params.approx_method == 'ssw':
         return create_rwp_ssw_model(src, env, params)
+    if _range_dependent_ground(env):
+        if params.terrain_method != 'transform' or env.terrain is None:
+            raise NotImplementedError('a range-dependent ground_material (one material per terrain sample) is '
+                                      "implemented for the terrain-following solver only (terrain_method='transform')")
+        return create_rwp_tf_model(src, env, params)
     if params.terrain_method == 'transform' and env.terrain is not None:
         return create_rwp_tf_model(src, env, params)
 

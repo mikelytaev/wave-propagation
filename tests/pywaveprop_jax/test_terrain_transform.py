@@ -26,7 +26,7 @@ from pywaveprop.helmholtz_jax import (ConstWaveSpeedModel, LinearSlopeWaveSpeedM
 from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium, fourth_root_factors
 from pywaveprop.helmholtz_ssf_jax import impedance_alpha
 from pywaveprop.rwp_jax import (GroundMaterial, PiecewiseLinearNProfileModel, ProxyWaveSpeedModel, RWPComputationalParams, RWPGaussSourceModel, TroposphereModel,
-                                rwp_forward_task)
+                                create_rwp_model, create_rwp_ssf_model, rwp_forward_task)
 from pywaveprop.rwp_field import TerrainFollowingRWPField
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 from pywaveprop.uwa_jax import UnderwaterEnvironmentModel, UnderwaterLayerModel, UWAGaussSourceModel, uwa_forward_task
@@ -285,6 +285,45 @@ class TestFrontEnds(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(f.field)))
         # a lossy ground absorbs: the field near the ground behind the hill is weaker than over PEC
         self.assertLess(np.abs(f.field[-1, :5]).max(), np.abs(pec.field[-1, :5]).max())
+
+    def test_rwp_transform_range_dependent_ground(self):
+        """One material per terrain sample: the Leontovich condition of every column.
+        A uniform array is the scalar material.  Where the material changes, the field
+        before the change is that of the first material (a one-way march has no wave
+        going back) and differs from both uniform fields after it."""
+        xs = np.linspace(0, 3000, 61)
+        hs = 60 * np.exp(-((xs - 1500) / 300) ** 2) + 20
+        terrain = PiecewiseLinearTerrainModel(xs, hs)
+        src = RWPGaussSourceModel(freq_hz=1e8, height_m=60, beam_width_deg=10, polarization='V')
+        p = RWPComputationalParams(max_range_m=3000, max_height_m=400, dx_m=50, dz_m=2)
+        p.terrain_method = 'transform'
+        sea, dry = dict(eps=70, sigma=4), dict(eps=4, sigma=0)
+        uniform = {name: np.asarray(rwp_forward_task(src, TroposphereModel(terrain=terrain, ground_material=GroundMaterial(**m)), p).field)
+                   for name, m in (('sea', sea), ('dry', dry))}
+        sea_array = GroundMaterial(eps=np.full(xs.size, sea['eps']), sigma=np.full(xs.size, sea['sigma']))
+        f = rwp_forward_task(src, TroposphereModel(terrain=terrain, ground_material=sea_array), p)
+        np.testing.assert_allclose(np.asarray(f.field), uniform['sea'], rtol=1e-9, atol=1e-12 * np.abs(uniform['sea']).max())
+
+        n_sea = 31                                    # sea up to the hilltop, dry ground beyond
+        land = np.arange(xs.size) >= n_sea
+        mixed = rwp_forward_task(src, TroposphereModel(terrain=terrain, ground_material=GroundMaterial(
+            eps=np.where(land, dry['eps'], sea['eps']), sigma=np.where(land, dry['sigma'], sea['sigma']))), p)
+        mixed = np.asarray(mixed.field)
+        before, after = np.asarray(f.x_phys)[:, 0] < xs[n_sea] - 100.0, np.asarray(f.x_phys)[:, 0] > xs[n_sea] + 500.0
+        self.assertLess(np.abs(mixed[before] - uniform['sea'][before]).max(), 1e-9 * np.abs(uniform['sea'][before]).max())
+        for name in ('sea', 'dry'):
+            rel = np.linalg.norm(np.abs(mixed[after]) - np.abs(uniform[name][after])) / np.linalg.norm(np.abs(uniform[name][after]))
+            self.assertGreater(rel, 1e-3, f'the mixed ground differs from uniform {name} by {rel:.2e} only')
+
+        # one material per terrain sample, and only for the terrain-following solver
+        with self.assertRaises(ValueError):
+            rwp_forward_task(src, TroposphereModel(terrain=terrain, ground_material=GroundMaterial(
+                eps=np.full(xs.size - 1, sea['eps']), sigma=np.full(xs.size - 1, sea['sigma']))), p)
+        p.terrain_method = 'staircase'
+        with self.assertRaises(NotImplementedError):
+            create_rwp_model(src, TroposphereModel(terrain=terrain, ground_material=sea_array), p)
+        with self.assertRaises(NotImplementedError):
+            create_rwp_ssf_model(src, TroposphereModel(terrain=terrain, ground_material=sea_array), p)
 
     def test_rwp_transform_beta_column(self):
         # one reference wavenumber per class of columns, absorbing top: same field as the global

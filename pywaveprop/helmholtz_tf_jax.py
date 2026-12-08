@@ -223,7 +223,10 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
 
         ``lower_bc='impedance'`` imposes the Leontovich condition
         ``d psi / dn + lower_impedance_alpha * psi = 0`` on the ground (see
-        :func:`pywaveprop.helmholtz_ssf_jax.impedance_alpha`).
+        :func:`pywaveprop.helmholtz_ssf_jax.impedance_alpha`).  A range-dependent
+        ground is a callable: ``lower_impedance_alpha(x_ground)`` returns ``alpha``
+        for the physical range ``x_ground`` of the ground node of every coarse
+        column (one value per column, interpolated linearly in between).
 
         ``k_bounds`` and ``kz_max`` are the physical ones; they are rescaled by the
         range metric ``h_xi`` (local equivalence, Section 7 of the note) before
@@ -398,8 +401,12 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
             n_b = fm.ceil(terrain_map.eta_b / deta - 1e-9)
             terrain_map = terrain_map.with_eta_b(n_b * deta)
 
+        alpha_x = None
+        if callable(lower_impedance_alpha):
+            alpha_x, lower_impedance_alpha = lower_impedance_alpha, 1.0
         tables = cls.build_tables(terrain_map, medium, beta=beta, dxi=dx, deta=deta, x_n=x_n, z_n=z_n,
-                                  coarse_dxi_m=coarse_dxi_m, max_table_size=max_table_size, stretch=stretch)
+                                  coarse_dxi_m=coarse_dxi_m, max_table_size=max_table_size, stretch=stretch,
+                                  lower_impedance_alpha_x=alpha_x)
         if beta_classes is not None:
             tables.update(beta_cls=jnp.asarray(beta_classes['betas']), coefs_cls=jnp.asarray(beta_classes['coefs']),
                           cls_p=jnp.asarray(beta_classes['cls_p']), dxi_p=beta_classes['dxi_p'])
@@ -414,9 +421,11 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
     # ------------------------------------------------------------------ tables
     @staticmethod
     def build_tables(terrain_map: OrthogonalTerrainMap, medium: TFMedium, *, beta, dxi, deta, x_n, z_n,
-                     coarse_dxi_m=None, max_table_size=40_000_000, stretch=None):
+                     coarse_dxi_m=None, max_table_size=40_000_000, stretch=None, lower_impedance_alpha_x=None):
         """Coefficient tables on coarse ``xi`` columns (rows below the identity
-        region only) plus the identity-region profiles."""
+        region only) plus the identity-region profiles.  ``lower_impedance_alpha_x``
+        (a callable of the physical range of the ground node) gives the Leontovich
+        coefficient of every coarse column: ``alpha0``."""
         n_lab = fm.ceil(terrain_map.eta_lab / deta) + 2
         if n_lab > z_n - 4:
             raise ValueError(f"the computational domain ({(z_n - 1) * deta:.1f} m) has to extend at least a few "
@@ -461,6 +470,8 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
             return np.full(np.shape(Xa), float(val))
 
         Xh, Zh = mt.x[:, half], mt.z[:, half]
+        alpha0 = np.ones(1, dtype=complex) if lower_impedance_alpha_x is None \
+            else np.asarray(lower_impedance_alpha_x(X[:, 0]), dtype=complex)
         het_up = (k2('above', X, Z) * A - V) / beta ** 2 - 1.0
         het_t, m_t, rt_t = het_up, r_up ** 2, rho('above', X, Z) * r_up
         if strip:
@@ -506,7 +517,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
             rt_half=jnp.asarray(rt_half_t), het_top=jnp.asarray(het_top, dtype=complex),
             rho_top=float(rho_top), n_lab=int(n_lab), coarse_dxi=float(coarse_dxi_m), n_c=int(n_c),
             m_top=jnp.asarray(s_all ** 2), rt_top=jnp.asarray(rho_top * s_all),
-            rt_half_top=jnp.asarray(rho_top * s_half), stretch=stretch,
+            rt_half_top=jnp.asarray(rho_top * s_half), stretch=stretch, alpha0=jnp.asarray(alpha0),
         )
 
     # ----------------------------------------------------------------- object
@@ -524,7 +535,10 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         ``d psi / dn + lower_impedance_alpha * psi = 0`` on the ground, i.e.
         ``psi_eta + alpha h_eta psi = 0`` in computational coordinates, closed
         by a ghost node: ``impedance_closure='compact'`` (fourth order, default)
-        or ``'mirror'`` (second order, as in the DMFT), see :meth:`_tf_substep`."""
+        or ``'mirror'`` (second order, as in the DMFT), see :meth:`_tf_substep`.
+        ``tables['alpha0']`` multiplies ``lower_impedance_alpha`` column by column
+        (the argument ``alpha_col`` of the substeps; ``alpha`` is the scheme weight):
+        a range-dependent ground (one value per coarse column), ``1`` otherwise."""
         if lower_bc not in ('dirichlet', 'neumann', 'impedance'):
             raise ValueError("lower_bc must be 'dirichlet', 'neumann' or 'impedance'")
         if lower_bc == 'impedance' and lower_impedance_alpha is None:
@@ -559,6 +573,8 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
             # one reference wavenumber for all columns
             tables.update(beta_cls=jnp.array([self.beta]), coefs_cls=self.coefs[None], cls_p=jnp.zeros(1, dtype=int),
                           dxi_p=1e30)
+        if tables is not None and 'alpha0' not in tables:
+            tables.update(alpha0=jnp.ones(1, dtype=complex))
         self.alpha = float(alpha)
         if stretched_nlbc:
             self.upper_nlbc_coefs = self._calc_upper_nlbc_stretched()
@@ -660,7 +676,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
     def _tree_flatten(self):
         t = self.tables
         dynamic = (t['het'], t['m'], t['rt'], t['rt_half'], t['het_top'], self.upper_nlbc_coefs, t['h_eta0'],
-                   t['beta_cls'], t['coefs_cls'], t['cls_p'], t['m_top'], t['rt_top'], t['rt_half_top'])
+                   t['beta_cls'], t['coefs_cls'], t['cls_p'], t['m_top'], t['rt_top'], t['rt_half_top'], t['alpha0'])
         static = {
             'order': self.order, 'beta': self.beta, 'dx_m': self.dx_m, 'dz_m': self.dz_m,
             'x_n': self.x_n, 'z_n': self.z_n, 'coefs': self.coefs_t, 'x_grid_scale': self.x_grid_scale,
@@ -678,14 +694,14 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         rho_top, n_lab, coarse_dxi, n_c, dxi_p, stretch = static.pop('tables_static')
         tables = dict(het=dynamic[0], m=dynamic[1], rt=dynamic[2], rt_half=dynamic[3], het_top=dynamic[4],
                       h_eta0=dynamic[6], beta_cls=dynamic[7], coefs_cls=dynamic[8], cls_p=dynamic[9],
-                      m_top=dynamic[10], rt_top=dynamic[11], rt_half_top=dynamic[12],
+                      m_top=dynamic[10], rt_top=dynamic[11], rt_half_top=dynamic[12], alpha0=dynamic[13],
                       rho_top=rho_top, n_lab=n_lab, coarse_dxi=coarse_dxi, n_c=n_c, dxi_p=dxi_p, stretch=stretch)
         return cls(tables=tables, upper_nlbc_coefs=dynamic[5], **static)
 
     # ---------------------------------------------------------- coefficients
     def _columns_at(self, xi):
-        """Interpolated (het, m, rt, rt_half) over the whole column at range ``xi``
-        and ``h_eta`` on the ground."""
+        """Interpolated (het, m, rt, rt_half) over the whole column at range ``xi``,
+        ``h_eta`` on the ground and the Leontovich coefficient of the column."""
         t = self.tables
         c = (xi - self.x_min_m) / t['coarse_dxi']
         i0 = jnp.clip(jnp.floor(c).astype(jnp.int64), 0, t['n_c'] - 2)
@@ -699,10 +715,11 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         m = t['m_top'].at[:n_lab].set(lerp(t['m']))
         rt = t['rt_top'].at[:n_lab].set(lerp(t['rt']))
         rt_half = t['rt_half_top'].at[:n_lab].set(lerp(t['rt_half']))
-        return het, m, rt, rt_half, lerp(t['h_eta0'])
+        a0 = t['alpha0']
+        return het, m, rt, rt_half, lerp(t['h_eta0']), a0[0] if a0.shape[0] == 1 else lerp(a0)
 
     # ------------------------------------------------------------ propagation
-    def _tf_substep(self, a, b, u, het, m, rt, rt_half, h_eta0, upper_bound, beta=None):
+    def _tf_substep(self, a, b, u, het, m, rt, rt_half, h_eta0, upper_bound, beta=None, alpha_col=1.0):
         alpha = self.alpha
         tau2 = ((self.beta if beta is None else beta) * self.dz_m) ** 2
         wl = jnp.concatenate((jnp.zeros(1), rt[1:] / rt_half))      # rt_j / rt_{j-1/2}
@@ -730,7 +747,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
             # the discrete vertical wavenumber of the reflection is 3 sin q / (2 + cos q) = q + O(q^5)
             # for every impedance; 'mirror' is (u_1 - u_-1) + 2 g u_0 = 0 (sin q, second order).
             # The coefficients of row 0 at the ghost node are extrapolated quadratically.
-            g = self.lower_impedance_alpha * h_eta0 * self.dz_m
+            g = alpha_col * self.lower_impedance_alpha * h_eta0 * self.dz_m
             if self.impedance_closure == 'mirror':
                 p0, q0 = 2 * g, 1.0
             else:
@@ -774,11 +791,11 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         u = y[:n]
         for l in range(self.flux_coefs.shape[0]):
             a, b = self.flux_coefs[l]
-            u = self._tf_substep(a, b, u, *cf, (0.0, 1.0, u[-1]))
+            u = self._tf_substep(a, b, u, *cf, (0.0, 1.0, u[-1]), alpha_col=cols_from[5])
         u = u * (cf[1] / ct[1]) ** 0.25
         for l in range(self.flux_coefs.shape[0]):
             a, b = self.flux_coefs[l]
-            u = self._tf_substep(b, a, u, *ct, (0.0, 1.0, u[-1]))
+            u = self._tf_substep(b, a, u, *ct, (0.0, 1.0, u[-1]), alpha_col=cols_to[5])
         return y.at[:n].set(u)
 
     def _tf_step(self, initial, upper_convolution, cols_prev, cols_mid, cols_next, k=0):
@@ -796,7 +813,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
             y = self._flux_pair(initial, cols_prev, cols_mid)
         else:
             y = initial * (cols_prev[1] / cols_mid[1]) ** 0.25
-        het, m, rt, rt_half, h_eta0 = cols_mid
+        het, m, rt, rt_half, h_eta0, alpha_col = cols_mid
         beta_k = self.tables['beta_cls'][k]
         coefs_k = self.tables['coefs_cls'][k]
         het = (het + 1) * (self.beta / beta_k) ** 2 - 1
@@ -811,7 +828,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
             else:
                 upper_bound = (0.0, 1.0, 0.0)
             y1 = self._tf_substep(coefs_k[i, 0], coefs_k[i, 1], y0, het, m, rt, rt_half, h_eta0, upper_bound,
-                                  beta=beta_k)
+                                  beta=beta_k, alpha_col=alpha_col)
             return y1, upper_field.at[i].set(y1[-1])
 
         y, upper_field = jax.lax.fori_loop(0, len(self.coefs), substep, (y, upper_field))

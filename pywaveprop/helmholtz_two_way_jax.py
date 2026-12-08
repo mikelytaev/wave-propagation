@@ -65,7 +65,7 @@ class TwoWayTerrainFollowingPropagator(TerrainFollowingHelmholtzPropagator):
         u = y[:n]
         for l in range(self.flux_coefs.shape[0]):
             a, b = self.flux_coefs[l]
-            u = self._tf_substep(a, b, u, *cf, (0.0, 1.0, u[-1]))
+            u = self._tf_substep(a, b, u, *cf, (0.0, 1.0, u[-1]), alpha_col=cols[5])
         return y.at[:n].set(u)
 
     def _q_inv_action(self, y, cols):
@@ -77,7 +77,7 @@ class TwoWayTerrainFollowingPropagator(TerrainFollowingHelmholtzPropagator):
         u = y[:n]
         for l in reversed(range(self.flux_coefs.shape[0])):
             a, b = self.flux_coefs[l]
-            u = self._tf_substep(b, a, u, *cf, (0.0, 1.0, u[-1]))
+            u = self._tf_substep(b, a, u, *cf, (0.0, 1.0, u[-1]), alpha_col=cols[5])
         return y.at[:n].set(u)
 
     def _coupling(self, y, cols_j, cols_j1, cols_mid):
@@ -99,7 +99,7 @@ class TwoWayTerrainFollowingPropagator(TerrainFollowingHelmholtzPropagator):
         negated, which conjugates the transfer function; the exact inverse of
         the forward chain must not be used, since it is unbounded on the
         evanescent spectrum."""
-        het, m, rt, rt_half, h_eta0 = cols_mid
+        het, m, rt, rt_half, h_eta0, alpha_col = cols_mid
         beta_k = self.tables['beta_cls'][k]
         coefs_k = self.tables['coefs_cls'][k]
         het_k = (het + 1) * (self.beta / beta_k) ** 2 - 1
@@ -107,13 +107,13 @@ class TwoWayTerrainFollowingPropagator(TerrainFollowingHelmholtzPropagator):
         if forward:
             def body(i, y):
                 return self._tf_substep(coefs_k[i, 0], coefs_k[i, 1], y, het_k, m, rt, rt_half,
-                                        h_eta0, upper_bound, beta=beta_k)
+                                        h_eta0, upper_bound, beta=beta_k, alpha_col=alpha_col)
             y = jax.lax.fori_loop(0, p, body, y)
             return y * jnp.exp(1j * (beta_k - self.beta) * self.dx_m)
 
         def body(i, y):
             return self._tf_substep(-coefs_k[i, 0], -coefs_k[i, 1], y, het_k, m, rt, rt_half,
-                                    h_eta0, upper_bound, beta=beta_k)
+                                    h_eta0, upper_bound, beta=beta_k, alpha_col=alpha_col)
         y = jax.lax.fori_loop(0, p, body, y)
         return y * jnp.exp(-1j * (beta_k - self.beta) * self.dx_m)
 
