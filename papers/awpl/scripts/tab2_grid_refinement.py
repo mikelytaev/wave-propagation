@@ -1,8 +1,8 @@
 """Table II: grid refinement of the two solvers on slope examples.
 
 Starting from the grid that the optimizer selects for the terrain-following (TF) solver
-at the precision 1e-2, both steps are halved (level 1) and halved again (level 2); at
-level 3 the vertical step is halved once more for the staircase.  The TF solver is also
+at the precision 1e-2 (the steps of Table I), both steps are halved (level 1) and halved
+again (level 2); at level 3 the vertical step is halved once more for the staircase.  The TF solver is also
 run on the grid of its optimizer for the precision 1e-3.  The reference wavenumber and
 the Pade (7,8) approximant are those of the base grid (except for the last row).
 
@@ -26,9 +26,9 @@ import slope_cases as sc  # noqa: E402
 
 LEVELS = [          # (divisor of the base steps; 'precision': the TF optimizer at that precision)
     dict(name='base grid', div_x=1, div_z=1),
-    dict(name='$\\Delta x/2$, $\\Delta z/2$', div_x=2, div_z=2),
-    dict(name='$\\Delta x/4$, $\\Delta z/4$', div_x=4, div_z=4),
-    dict(name='$\\Delta x/4$, $\\Delta z/8$', div_x=4, div_z=8),
+    dict(name='$\\Delta\\xi/2$, $\\Delta\\eta/2$', div_x=2, div_z=2),
+    dict(name='$\\Delta\\xi/4$, $\\Delta\\eta/4$', div_x=4, div_z=4),
+    dict(name='$\\Delta\\xi/4$, $\\Delta\\eta/8$', div_x=4, div_z=8),
     dict(name='TF grid, $10^{-3}$', precision=1e-3),
 ]
 
@@ -74,7 +74,7 @@ def sci(v):
 
 def table(results):
     lines = [r'\begin{tabular}{lrrrrrr}', r'\toprule',
-             r'& \multicolumn{3}{c}{PEC, $\theta_s=20^\circ$, beam $10^\circ$} & \multicolumn{3}{c}{wet g., V, $\theta_s=10^\circ$}\\',
+             r'& \multicolumn{3}{c}{PEC, $\theta_s=20^\circ$, beam $10^\circ$} & \multicolumn{3}{c}{wet ground, V, $\theta_s=10^\circ$}\\',
              r'\cmidrule(lr){2-4}\cmidrule(lr){5-7}',
              r'grid & nodes, $10^6$ & TF & stair. & nodes, $10^6$ & TF & stair.\\', r'\midrule']
     for li, lev in enumerate(LEVELS):

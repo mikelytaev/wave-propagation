@@ -6,45 +6,23 @@
   "x_min_m": -142.16020011540246,
   "x_max_m": 500.0,
   "z_top_m": 682.3523748259238,
-  "exaggeration": 0.9982743291682543,
+  "exaggeration": 0.9999162277359651,
   "eta_step_m": 40.0,
   "xi_step_m": 23.24484476879853
  },
- "short_detail": {
+ "hill": {
+  "height_m": 500.0,
+  "sigma_m": 750.0,
+  "transition_m": 1000.0,
+  "z_ref_m": 500.0,
+  "z_top_m": 2000.0,
   "x_range_m": [
-   0.0,
-   5000.0
+   -1500.0,
+   1500.0
   ],
-  "z_range_m": [
-   150.0,
-   1000.0
-  ],
-  "eta_step_m": 100.0,
+  "slope_deg": 22.01580126530089,
+  "eta_step_m": 125.0,
   "xi_step_m": 250.0,
-  "exaggeration": 5.9491193737769095
- },
- "short": {
-  "range_m": 18500.231461408835,
-  "transition_m": 1212.4577741295957,
-  "smoothing_m": 100.0,
-  "z_ref_m": 396.9184347050423,
-  "slope_deg": 26.788602644953198,
-  "eta_step_m": 200.0,
-  "xi_step_m": 1000.0,
-  "exaggeration": 6.418447649876534
- },
- "long": {
-  "range_m": 179483.200281593,
-  "shown_range_m": [
-   0.0,
-   50000.0
-  ],
-  "transition_m": 3000.0,
-  "smoothing_m": 750.0,
-  "z_ref_m": 131.29417880029368,
-  "slope_deg": 10.84650852841097,
-  "eta_step_m": 250.0,
-  "xi_step_m": 4000.0,
-  "exaggeration": 15.701970443349756
+  "exaggeration": 1.0
  }
 }

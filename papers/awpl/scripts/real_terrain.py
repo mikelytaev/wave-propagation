@@ -18,10 +18,12 @@ import common as cw  # noqa: E402
 GRAD = 0.118
 
 
-def tf_params(x_max, z_top, aperture, dx_out, dz_out, smooth, transition, precision=1e-2, upper_bc='nlbc'):
+def tf_params(x_max, z_top, aperture, dx_out, dz_out, smooth, transition, precision=1e-2, upper_bc='nlbc', order=None):
     """Parameters of the TF front-end: the domain top is at ``z_top`` (m ASL), the
     aperture is given explicitly (no widening by the terrain slope); ``upper_bc`` is
-    the condition on the top: ``'nlbc'`` or ``'dirichlet'`` (``u = 0``, a hard top)."""
+    the condition on the top: ``'nlbc'`` or ``'dirichlet'`` (``u = 0``, a hard top);
+    ``order`` is the Pade order of the range step (``None``: the optimizer of the
+    package selects it)."""
     from pywaveprop.rwp_jax import RWPComputationalParams
     p = RWPComputationalParams(max_range_m=float(x_max), max_height_m=float(z_top), max_angle_deg=float(aperture),
                                dx_m=float(dx_out), dz_m=float(dz_out))
@@ -31,6 +33,7 @@ def tf_params(x_max, z_top, aperture, dx_out, dz_out, smooth, transition, precis
     p.terrain_smoothing_m = float(smooth)
     p.terrain_transition_m = float(transition)
     p.terrain_slope_aperture = False
+    p.rational_approx_order = order
     return p
 
 
@@ -49,6 +52,40 @@ def create_model(src, env, params):
     absorbing layer replaces it, the kernels of the upper NLBC."""
     from pywaveprop.rwp_jax import create_rwp_tf_model
     return create_rwp_tf_model(src, env, params)
+
+
+def create_model_on_grid(src, env, params, dx_m, deta_m):
+    """The TF propagator of :func:`create_model` on the prescribed computational steps
+    ``(dx_m, deta_m)`` instead of the grid that the optimizer of the package selects:
+    what :func:`common.rwp_model_on_grid` does for the staircase.  The reference
+    wavenumber is the one of the optimizer for the order of ``params``; the medium,
+    the terrain map, the ground condition and the upper boundary do not change.  The
+    steps have to be divisors of the output steps of ``params``."""
+    from pywaveprop import helmholtz_tf_jax as tfjax
+    optimizer = tfjax.get_optimal_grid
+
+    def candidate(step, out):
+        """A step to which the package snaps ``out / n`` with ``n = out / step``: it
+        takes the smallest divisor of the output step ``out`` that is not larger."""
+        n = int(round(out / step))
+        return step * (1.0 + 0.5 / (n - 1)) if n > 1 else 1.5 * step
+
+    def prescribed(kz_max, k_min, k_max, required_prec, dx_max=None, dz_max=None, propagator_order=(7, 8), approx_method='pade'):
+        beta = optimizer(kz_max, k_min, k_max, required_prec, dx_max=dx_max, dz_max=dz_max, propagator_order=propagator_order,
+                         approx_method=approx_method)[0]
+        # the package divides the vertical step by the metric of the map (about 0.75)
+        return beta, candidate(dx_m, params.dx_m), candidate(deta_m, params.dz_m) / 0.75
+
+    tfjax.get_optimal_grid = prescribed
+    try:
+        model = create_model(src, env, params)
+    finally:
+        tfjax.get_optimal_grid = optimizer
+    if abs(model.dx_m - dx_m) > 1e-9 * max(1.0, dx_m) or abs(model.dz_m - deta_m) > 1e-9 * max(1.0, deta_m):
+        raise RuntimeError(f'the model is on the steps {model.dx_m:g} m x {model.dz_m:g} m, not on the prescribed '
+                           f'{dx_m:g} m x {deta_m:g} m: they are not divisors of the output steps, or the metric factor of '
+                           'the map is far from 0.75')
+    return model
 
 
 def output_nodes(model):

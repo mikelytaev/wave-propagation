@@ -2,9 +2,9 @@
 
 For every case (ground, polarization, slope, beam elevation) the terrain-following (TF)
 solver runs on the grid that its optimizer selects for the precision 1e-2 (Pade (7,8)),
-and the package staircase runs on the same grid (same steps, reference wavenumber and
-approximant).  The table lists the steps, the number of nodes, the run time and the
-relative maximum error of both solvers.
+and the package staircase runs on the same grid (the same steps: dx = dxi and dz = deta;
+the same reference wavenumber and approximant).  The table lists the steps, the number
+of nodes, the run time and the relative maximum error of both solvers.
 
 The number of nodes is the product of the numbers of columns and rows of the solver, in
 millions.  Both solvers have the same steps, but not the same domain: the domain of the TF
@@ -62,15 +62,17 @@ def sci(v):
 
 
 def table(rows):
-    # the steps are those of both solvers; each solver has its own nodes, run time and error
+    # the steps are those of both solvers: dxi and deta in the terrain-following coordinates of
+    # the TF solver, dx and dz in the Cartesian coordinates of the staircase that runs on them;
+    # each solver has its own nodes, run time and error
     lines = [r'\begin{tabular}{lrrrccrrrrrr}', r'\toprule',
              r'& & & & & & \multicolumn{3}{c}{terrain-following} & \multicolumn{3}{c}{staircase (same grid)}\\',
              r'\cmidrule(lr){7-9}\cmidrule(lr){10-12}',
-             r'ground, pol. & $\theta_s$ & beam & refl. & $\Delta x$, m & $\Delta\eta$, m & nodes, $10^6$ & $t$, s & error & nodes, $10^6$ & $t$, s & error\\',
+             r'ground, polarization & $\theta_s$ & beam & refl. & $\Delta x=\Delta\xi$, m & $\Delta z=\Delta\eta$, m & nodes, $10^6$ & $t$, s & error & nodes, $10^6$ & $t$, s & error\\',
              r'\midrule']
     for r in rows:
         cfg, tf, st = r['cfg'], r['tf'], r['staircase']
-        name = {'PEC': 'PEC', 'wet': 'wet g.', 'dry': 'dry g.', 'sea': 'sea w.'}[cfg['ground']]
+        name = {'PEC': 'PEC', 'wet': 'wet', 'dry': 'dry', 'sea': 'sea'}[cfg['ground']]
         lines.append(
             f"{name}, {cfg['pol']} & {cfg['slope']:g}$^\\circ$ & {abs(cfg['inc']):g}$^\\circ$ & {r['reflected_deg']:g}$^\\circ$ & "
             f"{num(tf['grid']['dx'])} & {num(tf['grid']['deta'])} & {tf['grid']['nodes'] / 1e6:.1f} & {tf['time']:.1f} & {sci(tf['err'])} & "
