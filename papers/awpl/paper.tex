@@ -9,7 +9,6 @@
 
 % Every figure and table is made by its own script in scripts/ (scripts/build.sh).
 \newcommand{\pd}{\partial}
-\newcommand{\dd}{\mathrm{d}}
 \setlength{\emergencystretch}{2em}
 
 \begin{document}
@@ -26,7 +25,7 @@
 \maketitle
 
 \begin{abstract}
-Parabolic equation (PE) solvers usually represent terrain by a staircase or by a shift map. A staircase converges slowly at wide propagation angles. A shift map moves the upper boundary of the domain with the terrain. Thus a discrete nonlocal boundary condition (NLBC) does not apply to it. This letter applies orthogonal terrain-following coordinates to a higher-order Pade PE with an NLBC. The coordinates come from the tapered harmonic extension of the terrain and from its orthogonal trajectories. Above a transition layer, the coordinates are Cartesian, thus the application of NLBC is straightforward. The terrain becomes a variable coefficient and a weight of the Numerov scheme.
+Parabolic equation (PE) solvers usually represent terrain by a staircase or by a shift map. A staircase converges slowly at wide propagation angles. A shift map moves the upper boundary of the domain with the terrain. Thus a discrete nonlocal boundary condition (NLBC) does not apply to it. This letter introduces orthogonal terrain-following coordinates to a higher-order Pade PE with an NLBC. The coordinates come from the tapered harmonic extension of the terrain and from its orthogonal trajectories. Above a transition layer, the coordinates are Cartesian, thus the application of NLBC is straightforward. The terrain becomes a variable coefficient and a weight of the Numerov scheme.
 The proposed method is free from splitting errors and imposes no restrictions on the maximum propagation angle or the inhomogeneities of the troposphere.
 The effectiveness of the proposed method is demonstrated on a model slope reflection problem, as well as through an application to real terrain. It is shown that the method effectively models reflections at angles up to $70^\circ$, whereas a staircase approach would require an unrealistically fine grid to achieve the same result.
 \end{abstract}
@@ -39,9 +38,9 @@ Parabolic equation (PE), irregular terrain, terrain-following coordinates, Pad\'
 \section{Introduction}
 \IEEEPARstart{A}{ccurate} propagation models are necessary for air-to-ground links of unmanned aircraft and for many other systems. The parabolic equation (PE) method is a standard tool for this task. A higher-order PE uses a rational (Pad\'e) approximation of the one-way propagator \cite{lytaev2018nlbc} and a fourth-order Numerov scheme in height \cite{lytaev2020numerov}. A discrete nonlocal boundary condition (NLBC) \cite{lytaev2018nlbc} closes the domain at the top. This PE resolves wide propagation angles on a coarse grid and needs a small domain.
 
-Terrain is the difficulty. A staircase approximates the terrain by horizontal and vertical segments of the grid. It converges at the first order only, and its error stays large on a dense grid (Section~\ref{sec:slope}). A shift map makes the terrain a coordinate line: it changes the height coordinate to $z-T(x)$. Holm \cite{holm2007shiftmap} introduced the wide-angle finite-difference shift-map PE. Later works gave a Pad\'e second-order PE \cite{guo2017pade}, new difference schemes \cite{zhang2023impedance,zhang2024efficient} and an error analysis for long-range propagation \cite{zhang2026error}. The schemes of \cite{zhang2023impedance} are for the impedance boundary conditions. But the shift map moves the upper boundary of the domain with the terrain. The NLBC needs an exterior that does not change with range. Thus the shifted boundary cannot carry an NLBC. The solver must absorb the field below the top of the domain, or it must accept reflections from the top.
+Terrain is the difficulty. A staircase approximates the terrain by horizontal and vertical segments of the grid. It converges at the first order only, and its error stays large on a dense grid. A shift map makes the terrain a coordinate line: it changes the height coordinate to $z-T(x)$. Holm \cite{holm2007shiftmap} introduced the wide-angle finite-difference shift-map PE. Later works gave a Pad\'e second-order PE \cite{guo2017pade}, new difference schemes \cite{zhang2023impedance,zhang2024efficient} and an error analysis for long-range propagation \cite{zhang2026error}. The schemes of \cite{zhang2023impedance} are for the impedance boundary conditions. But the shift map moves the upper boundary of the domain with the terrain. The NLBC needs an exterior that does not change with range. Thus the shifted boundary cannot carry an NLBC. The solver must absorb the field below the top of the domain, or it must accept reflections from the top.
 
-This letter applies orthogonal terrain-following coordinates to the higher-order PE with the NLBC. Section~\ref{sec:coords} gives the coordinates. Section~\ref{sec:scheme} describes the numerical method step by step. Section~\ref{sec:results} compares the method with the staircase against exact solutions, on a steep path and on a long path over mountains and sea.
+This letter proposes a new method for constructing a computational grid that simultaneously accounts for the curvature of the terrain while remaining flat at the upper boundary of the computational domain.
 
 %=====================================================================
 \section{Problem Statement}\label{sec:problem}
@@ -77,23 +76,23 @@ The kernels $Q^{(m)}$ are the inverse $z$-transform of a matrix function of $a_l
 
 %=====================================================================
 \section{Terrain-Following Coordinates}\label{sec:coords}
-Map the computational rectangle $(\xi,\eta)$ onto the domain $\Omega$ by $(x,z)=(X(\xi,\eta),Z(\xi,\eta))$, with the terrain at $\eta=0$. The coordinates are orthogonal: the tangent vectors $(X_\xi,Z_\xi)$ and $(X_\eta,Z_\eta)$ are perpendicular. Then
+Map the computational rectangle $(\xi,\eta)$ onto the domain $\Omega$ by $(x,z)=(X(\xi,\eta),Z(\xi,\eta))$, with the terrain at $\eta=0$. The coordinates are orthogonal: the tangent vectors $(X_\xi,Z_\xi)$ and $(X_\eta,Z_\eta)$ are perpendicular. The lengths of these vectors are the scale factors $h_\xi$ and $h_\eta$, and $r$ is their ratio:
 \begin{equation}\label{eq:metric}
-\dd s^2=h_\xi^2\,\dd\xi^2+h_\eta^2\,\dd\eta^2,\qquad r=h_\eta/h_\xi,
+h_\xi^2=X_\xi^2+Z_\xi^2,\qquad h_\eta^2=X_\eta^2+Z_\eta^2,\qquad r=h_\eta/h_\xi.
 \end{equation}
-and \eqref{eq:helmholtz} becomes
+Equation \eqref{eq:helmholtz} becomes
 \begin{equation}\label{eq:orth}
 \pd_\xi\left(r\,\pd_\xi\psi\right)+\pd_\eta\left(r^{-1}\pd_\eta\psi\right)+h_\xi h_\eta k^2\psi=0.
 \end{equation}
 Equation \eqref{eq:orth} has no mixed derivative, thus the operators in range and in height are separated. The boundary conditions stay local, because $\pd_n=h_\eta^{-1}\pd_\eta$ on $\eta=0$.
 
-\emph{Level curves:} the lines $\eta=\text{const}$ are $z=F(x,\eta)=\eta+z_{\mathrm{ref}}+u(x,\eta)$, where
+\emph{Level curves:} the lines $\eta=\text{const}$ are $z=F(x,\eta)=\eta+z_{\mathrm{ref}}+f(x,\eta)$, where
 \begin{equation}\label{eq:family}
-\hat u(\kappa,\eta)=\hat b(\kappa)\,w(\eta/L)\,e^{-|\kappa|\eta}.
+\hat f(\kappa,\eta)=\hat b(\kappa)\,w(\eta/L)\,e^{-|\kappa|\eta}.
 \end{equation}
-Here $b=T-z_{\mathrm{ref}}$, the hat is the Fourier transform in $x$, and $L$ is the height of the transition layer. The taper is $w(t)=1-t^3\left(10-15t+6t^2\right)$ for $0\le t\le1$ and $w=0$ for $t>1$. The family has three properties. $F(x,0)=T(x)$: the terrain is a coordinate line. $F=\eta+z_{\mathrm{ref}}$ for $\eta\ge L$: the coordinates are Cartesian above the transition layer. Near the terrain, $u$ is harmonic: a terrain feature of horizontal scale $\ell$ decreases over a height of approximately $\ell$.
+Here $b=T-z_{\mathrm{ref}}$, the hat is the Fourier transform in $x$, and $L$ is the height of the transition layer. The taper is $w(t)=1-t^3\left(10-15t+6t^2\right)$ for $0\le t\le1$ and $w=0$ for $t>1$. The family has three properties. $F(x,0)=T(x)$: the terrain is a coordinate line. $F=\eta+z_{\mathrm{ref}}$ for $\eta\ge L$: the coordinates are Cartesian above the transition layer. Near the terrain, $f$ is harmonic: a terrain feature of horizontal scale $\ell$ decreases over a height of approximately $\ell$.
 
-\emph{Trajectories and metrics:} a node $(\xi,\eta)$ is at $x=X(\xi,\eta)$ and $z=F(X,\eta)$. The line $\xi=\text{const}$ is the trajectory that comes into the identity region at $x=\xi$. It satisfies
+A node $(\xi,\eta)$ is at $x=X(\xi,\eta)$ and $z=F(X,\eta)$. The line $\xi=\text{const}$ is the trajectory that comes into the identity region at $x=\xi$. It satisfies
 \begin{equation}\label{eq:traj}
 \pd_\eta X=G(X,\eta)\equiv-\frac{F_xF_\eta}{1+F_x^2},\qquad X(\xi,L)=\xi,
 \end{equation}
@@ -111,16 +110,20 @@ Here $\pd_\eta P=G_x(X,\eta)\,P$ with $P(\xi,L)=1$. The code integrates \eqref{e
 
 %=====================================================================
 \section{Step-by-Step Numerical Solution}\label{sec:scheme}
-The numerical solution has three parts: the preparation, the march and the output.
 
-In the preparation, the terrain samples are smoothed with a Gaussian filter of width $\sigma$. They are extended evenly at $x=0$, so that the trajectory $\xi=0$ is the vertical line $x=0$. The fast Fourier transform of the result gives $\hat b$. On coarse columns, the coefficients $\nu=\left(k^2h_\xi^2-V\right)/\beta^2-1$, $m=r^2$ and $r$ are tabulated at the nodes and at the half-nodes, where $V=\left(r^{1/2}\right)_{\xi\xi}/r^{1/2}$. Linear interpolation gives them at the columns $\xi_n$, $\xi_{n+1/2}$ and $\xi_{n+1}$ of each step. Above the transition layer, $\nu=k^2/\beta^2-1$ and $m=r=1$.
+The Liouville transformation $\psi=r^{-1/2}\varphi$ brings \eqref{eq:orth} to the form $\varphi_{\xi\xi}+B\varphi=0$, where
+\begin{equation}\label{eq:liouville}
+B\varphi=r^{-1/2}\pd_\eta\left(\frac{1}{r}\pd_\eta\left(r^{-1/2}\varphi\right)\right)+\left(k^2h_\xi^2-V\right)\varphi
+\end{equation}
+with $V=\left(r^{1/2}\right)_{\xi\xi}/r^{1/2}$. The operator $B$ is symmetric, and \eqref{eq:rational} applies with $L=B/\beta^2-1$.
 
-The march starts from the antenna pattern, which is prescribed on the trajectory $\xi=0$ as a function of height. A range step of $\Delta\xi$, from the column $\xi_n$ to the column $\xi_{n+1}$, has three operations. The first operation multiplies the field by the flux factor $C_1=B_{n+1/2}^{-1/4}B_n^{1/4}$, where $B$ is the vertical operator of \eqref{eq:orth}. This factor keeps the energy flux constant when the metric changes with range \cite{collins1991energy}. The powers $(1+L)^{\pm1/4}$ are approximated by Pad\'e $[2/2]$ factors with a branch cut that is rotated by $45^\circ$ \cite{milinazzo1997rational}. Between two columns, the field is multiplied by $(m_a/m_b)^{1/4}$. The second operation applies the rational chain $R$ of \eqref{eq:rational}: for $l=1,\dots,p$, the equation
+The march starts from the antenna pattern, which is prescribed on the trajectory $\xi=0$ as a function of height. A range step of $\Delta\xi$, from the column $\xi_n$ to the column $\xi_{n+1}$, has three operations.
+The first operation multiplies the field by the flux factor $C_1=B_{n+1/2}^{-1/4}B_n^{1/4}$. This factor keeps the energy flux constant when the metric changes with range \cite{collins1991energy}. The powers $(1+L)^{\pm1/4}$ are approximated by Pad\'e $[2/2]$ factors with a branch cut that is rotated by $45^\circ$ \cite{milinazzo1997rational}. The scheme is written for $\psi$, not for $\varphi$. Thus, between two columns $\xi_a$ and $\xi_b$, the field is multiplied by $(m_a/m_b)^{1/4}$, where $m=r^2$. The second operation applies the rational chain $R$ of \eqref{eq:rational}: for $l=1,\dots,p$, the equation
 \begin{multline}\label{eq:scheme}
 b_l\,\delta^2_rv+\left(1+\tfrac{1}{12}\delta^2_r\right)\left[\tau^2m(1+b_l\nu)v\right]\\
 =a_l\,\delta^2_ru+\left(1+\tfrac{1}{12}\delta^2_r\right)\left[\tau^2m(1+a_l\nu)u\right],
 \end{multline}
-is solved at $\xi_{n+1/2}$, where $\tau=\beta\Delta\eta$ and the difference operator is
+is solved at $\xi_{n+1/2}$, where $\tau=\beta\Delta\eta$, $\nu=\left(k^2h_\xi^2-V\right)/\beta^2-1$ and the difference operator is
 \[
 \delta^2_ru_j=r_j\left[(u_{j+1}-u_j)/r_{j+1/2}-(u_j-u_{j-1})/r_{j-1/2}\right].
 \]
@@ -136,10 +139,9 @@ Relation \eqref{eq:closure} is accurate to the fourth order. The coefficients at
 
 In the output, the physical position $(X,Z)$ of each output node is computed with the map of Section~\ref{sec:coords}.
 
-PyWaveProp \cite{pywaveprop} contains the method as the class \texttt{TerrainFollowing\-HelmholtzPropagator} and the scripts of all the figures and tables of this letter.
-
 %=====================================================================
 \section{Numerical Results and Discussion}\label{sec:results}
+The numerical examples presented in this section were computed using the PyWaveProp \cite{pywaveprop} library, which was developed by the author.
 \subsection{Slope Incidence}\label{sec:slope}
 A Gaussian beam at 300~MHz meets the plane slope $z=x\tan\theta_s$ at the elevation $-\alpha$. The exact field is known. For a perfect conductor, it is a complex-source-point beam and its mirror image in the slope. For an impedance ground, it is a superposition of plane waves. Each plane wave has the Leontovich coefficient $R(\phi)=(\sin\phi-\Delta_g)/(\sin\phi+\Delta_g)$ of its grazing angle $\phi$. Both solvers use the Pad\'e order $(7,8)$ with NLBC. Both solvers use a mesh of the same cell size: the steps are $\Delta x=\Delta\xi$ and $\Delta z=\Delta\eta$, and $\beta$ is the same. The error is $\max|u-u_{\mathrm{exact}}|/\max|u_{\mathrm{exact}}|$ above the slope.
 
@@ -147,13 +149,13 @@ Fig.~\ref{fig:slope} shows the fields and Table~\ref{tab:slope} gives eight case
 
 \begin{figure*}[!t]\centering
 \includegraphics[width=0.96\textwidth]{fig2_slope_fields.pdf}
-\caption{Fields of two slope examples. First row: perfectly conducting slope of $20^\circ$, beam at $-10^\circ$, reflected at $50^\circ$. Second row: wet ground ($\varepsilon=25+1.2i$), vertical polarization, slope of $10^\circ$, beam at $-5^\circ$, reflected at $25^\circ$. First column: exact field. Second column: terrain-following (TF) solver. Third column: staircase on the same grid. The error is $\max|u-u_{\mathrm{exact}}|/\max|u_{\mathrm{exact}}|$.}
+\caption{Slope examples at 300 MHz. First row: perfectly conducting slope of $20^\circ$, horizontal polarization, beam at $-10^\circ$, reflected at $50^\circ$. Second row: wet ground ($\varepsilon=25+1.2i$), vertical polarization, slope of $10^\circ$, beam at $-5^\circ$, reflected at $25^\circ$. First column: exact field. Second column: terrain-following (TF) solver. Third column: staircase approximation. The error is $\max|u-u_{\mathrm{exact}}|/\max|u_{\mathrm{exact}}|$.}
 \label{fig:slope}
 \end{figure*}
 
 \begin{table*}[!t]
 \centering
-\caption{Slope Examples at 300 MHz: Relative Maximum Error of the Terrain-Following (TF) Solver and of the Staircase on the Same Grid (Same Steps, $\beta$ and Pad\'e $(7,8)$; Grid of the Optimizer for the Precision $10^{-2}$). PEC: Perfect Electric Conductor. H and V: Horizontal and Vertical Polarization. ``Beam'' and ``Refl.'': Angles of the Incident and the Reflected Beam to the Horizontal. ``Nodes'': Grid Size in Millions; the Domain of the TF Solver Starts to the Left of $x=0$ and Ends 250~m Past the Range, Thus It Has More Nodes. $t$: Run Time of the Compiled March on One Core of the Central Processing Unit (CPU; AMD Ryzen AI Max+~395)}
+\caption{Slope examples at 300 MHz: relative maximum error of the terrain-following (TF) and the staircase solvers}
 \label{tab:slope}
 \setlength{\tabcolsep}{3.5pt}
 \input{figs/tab1_slope_cases.tex}
@@ -163,7 +165,7 @@ Table~\ref{tab:refine} shows a grid refinement for two cases. The TF error stays
 
 \begin{table}[!t]
 \centering
-\caption{Grid Refinement on Two Slope Examples: Relative Maximum Error of the Terrain-Following (TF) Solver and of the Staircase (Stair.). PEC: Perfect Electric Conductor; V: Vertical Polarization. The Base Grid Is That of Table~\ref{tab:slope} (Same Steps for Both Solvers); Then Both Steps Are Halved and Halved Again. In the Fourth Row, the Height Step Is Halved Once More (Staircase Only). The Last Row: TF Solver at the Precision $10^{-3}$. ``Nodes'': Size of the TF Grid, in Millions}
+\caption{Grid refinement on two slope examples: relative maximum error of the terrain-following (TF) and the staircase solvers}
 \label{tab:refine}
 \footnotesize
 \setlength{\tabcolsep}{2pt}
@@ -193,14 +195,9 @@ Fig.~\ref{fig:long} shows the path loss of the NLBC solution and the difference 
 
 %=====================================================================
 \section{Conclusion}\label{sec:conclusion}
-Orthogonal terrain-following coordinates let a higher-order PE with an NLBC treat the terrain as a smooth boundary. The results of this letter are as follows.
-\begin{itemize}
-\item When a slope reflects a beam at an angle of up to $70^\circ$, the maximum error is $2.3\cdot10^{-3}$ or less. This is so for a perfect conductor and for an impedance ground.
-\item On the same grid, the error of a staircase is 0.11--0.51, and a denser grid cannot decrease it much.
-\item On a steep path over wet ground, the staircase changes the path loss by 1.3~dB (median) and the phase by $14^\circ$ for V polarization. In the rays that the slope in front of the antenna reflects, it changes the path loss by up to 57~dB. Use the terrain-following solver for steep terrain and wide angles.
-\item At long range, the waves that an upper boundary reflects reach the region where the path loss is feasible, and the difference grows with the range. On a 180-km path with the top of the domain at 2~km, an absorbing layer of 100~m changes the path loss by 0.32~dB (median) and 2.1~dB (90th percentile). The NLBC gives the exact result without additional nodes.
-\end{itemize}
-The choice of the computational grid and the dependence of the error on the parameters of the problem and of the method are topics for future research. The solution of the method is continuous and changes smoothly with the terrain; a staircase solution does not. Thus it is possible to train deep neural operators that compute the field faster.
+Orthogonal terrain-following coordinates let a higher-order PE with an NLBC treat the terrain as a smooth boundary. The error resulting from a staircase approximation becomes significant as the terrain slope increases, and this issue cannot be resolved using a reasonably sized computational grid. In practice, the error can reach several decibels. The proposed method allows for the simultaneous modeling of both a transparent upper boundary and a smooth terrain profile.
+
+The choice of the computational grid and the dependence of the error on the parameters of the problem and of the method are topics for the future research. Unlike the staircase upproximation, solution obtained using the proposed method is continuous and varies smoothly in with respect to the terrain. This opens up further possibilities for applying model dimensionality reduction techniques and training fast surrogate models for radio wave propagation.
 
 \bibliographystyle{IEEEtran}
 \bibliography{bib}
