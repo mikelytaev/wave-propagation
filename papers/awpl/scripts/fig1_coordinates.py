@@ -2,7 +2,8 @@
 
 Level curves ``eta = const`` (black), orthogonal trajectories ``xi = const`` (grey) and
 the top of the transition layer ``eta = L`` (dashed), above which the coordinates are
-Cartesian.  (a) The 20-degree slope of the slope examples.  (b) A Gaussian hill of
+Cartesian.  The level curve that would lie under the dashed line is not drawn.  (a) The
+20-degree slope of the slope examples.  (b) A Gaussian hill of
 ``HILL`` m with the width ``SIGMA`` m on the flat ground: the transition layer is twice
 as high as the hill, and the level curves relax to ``z = eta + HILL``.  Both panels have
 a true aspect.
@@ -33,6 +34,18 @@ def lines(tm, xi, eta):
     trajectories (rows)."""
     mp = tm.metrics(xi, eta)
     return mp.x, mp.z
+
+
+def level_etas(tm, stop, step):
+    """Heights of the drawn level curves: ``step`` apart, up to ``stop``, without the one within
+    half a step of the top of the transition layer: it would lie under the dashed line."""
+    eta = np.arange(0.0, stop + 1e-6, step)
+    return eta[np.abs(eta - tm.L) > 0.5 * step]
+
+
+def transition_line(ax, tm):
+    """Dashed line at the top of the transition layer, on top of the grid."""
+    ax.axhline((tm.eta_lab + tm.z_off) / 1e3, color='C3', lw=1.0, ls=(0, (3.2, 1.6)), zorder=4)
 
 
 def hill_map(height, sigma, transition, half_width):
@@ -83,10 +96,10 @@ def main():
     # (a) the slope example, true aspect
     c = sc.SlopeCase(sc.CASES[1])
     tm = c.tmap
-    x, z = lines(tm, np.linspace(c.x_min, c.x_max, 27), np.arange(0.0, c.z_size + 1e-6, 40.0))
+    x, z = lines(tm, np.linspace(c.x_min, c.x_max, 14), level_etas(tm, c.z_size, 40.0))
     ax, ex = panel('a', (c.x_min, c.x_max), (0.0, c.z_top), [0.0, 0.2e3, 0.4e3], [0.0, 0.2e3, 0.4e3, 0.6e3])
     draw(ax, x, z, tm.x_fine, tm.boundary_fine, lw_level=0.5, lw_traj=0.45)
-    ax.axhline((tm.eta_lab + tm.z_off) / 1e3, color='C3', lw=0.7, ls=(0, (3, 1.5)))
+    transition_line(ax, tm)
     ax.set_title(r'(a) slope $20^\circ$', loc='left', fontsize=7, pad=3)
     ax.set_xlabel('$x$, km')
     ax.set_ylabel('$z$, km')
@@ -95,11 +108,11 @@ def main():
 
     # (b) Gaussian hill
     tm = hill_map(HILL, SIGMA, TRANSITION, X_HALF)
-    x, z = lines(tm, np.arange(-X_HALF, X_HALF + 1e-6, 250.0), np.arange(0.0, Z_TOP - HILL + 1e-6, 125.0))
+    x, z = lines(tm, np.arange(-X_HALF, X_HALF + 1e-6, 250.0), level_etas(tm, Z_TOP - HILL, 125.0))
     ax, ex = panel('b', (-X_HALF, X_HALF), (0.0, Z_TOP), [-1e3, 0.0, 1e3], [0.0, 0.5e3, 1.0e3, 1.5e3, 2.0e3])
     m = (tm.x_fine >= -X_HALF) & (tm.x_fine <= X_HALF)
     draw(ax, x, z, tm.x_fine[m], tm.boundary_fine[m], lw_level=0.5, lw_traj=0.45)
-    ax.axhline((tm.eta_lab + tm.z_off) / 1e3, color='C3', lw=0.7, ls=(0, (3, 1.5)))
+    transition_line(ax, tm)
     ax.set_title('(b) Gaussian hill', loc='left', fontsize=7, pad=3)
     ax.set_xlabel('$x$, km')
     ax.set_ylabel('$z$, km')
