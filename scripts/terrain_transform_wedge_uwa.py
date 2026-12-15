@@ -36,7 +36,8 @@ from pywaveprop.helmholtz_common import HelmholtzMeshParams2D  # noqa: E402
 from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium  # noqa: E402
 from pywaveprop.terrain_transform import OrthogonalTerrainMap  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 RAM_EXE = os.environ.get("RAM_START_EXE", "ram_start")
 
 # ---------------------------------------------------------------- problem

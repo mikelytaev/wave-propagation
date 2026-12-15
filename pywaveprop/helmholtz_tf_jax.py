@@ -23,7 +23,7 @@ weight ``m``.  No term of the rational approximation is touched, so any order
 and any propagation angle the approximation resolves are supported.  The map
 is the identity at the top of the domain, where the upper discrete nonlocal
 boundary condition of the parent class is used unchanged.  See
-``papers/terrain_transform/main.tex``.
+``wave-propagation-papers/terrain_transform/main.tex``.
 """
 import functools
 import math as fm

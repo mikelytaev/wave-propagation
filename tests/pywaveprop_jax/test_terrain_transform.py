@@ -12,10 +12,11 @@ Tests for the orthogonal terrain-following coordinates
   conducting slope) is reproduced to well below the staircase error;
 * the Leontovich impedance condition: discrete reflection coefficient of the
   compact closure, and an exact beam reflected by a sloping impedance plane;
-* the slope examples of the AWPL letter (``papers/awpl``): beams reflected by
-  slopes of 5 to 30 degrees over a perfect conductor and over wet, dry and sea
-  grounds, the terrain-following solver against the package staircase on the
-  same grid (``TEST_SLOW=1`` runs them: about seven minutes);
+* the slope examples of the AWPL letter (``wave-propagation-papers/awpl``):
+  beams reflected by slopes of 5 to 30 degrees over a perfect conductor and
+  over wet, dry and sea grounds, the terrain-following solver against the
+  package staircase on the same grid (``TEST_SLOW=1`` runs them: about seven
+  minutes);
 * the troposphere and underwater front-ends run end to end.
 """
 import os
@@ -314,8 +315,9 @@ def _rwp_model_on_grid(src, env, params, beta, dx, dz):
 
 
 class _SlopeCase:
-    """One slope example of the AWPL letter (``papers/awpl/scripts/slope_cases.py``): the
-    exact reference, the coordinate map, the two solvers and the error metric."""
+    """One slope example of the AWPL letter (``awpl/scripts/slope_cases.py`` of the
+    ``wave-propagation-papers`` repository): the exact reference, the coordinate map, the
+    two solvers and the error metric."""
 
     FREQ, C0 = 3e8, 3e8
     K = 2 * np.pi * FREQ / C0
@@ -400,7 +402,8 @@ SLOW = os.environ.get('TEST_SLOW', '').lower() not in ('', '0', 'false', 'no', '
 
 @unittest.skipUnless(SLOW, 'set TEST_SLOW=1: about seven minutes and up to 10 GB of memory')
 class TestAwplSlopeCases(unittest.TestCase):
-    """The eight slope examples of the AWPL letter (Table I; ``papers/awpl/scripts/slope_cases.py``).
+    """The eight slope examples of the AWPL letter (Table I; ``awpl/scripts/slope_cases.py``
+    of the ``wave-propagation-papers`` repository).
 
     A Gaussian beam at 300 MHz in a homogeneous medium meets the plane slope
     ``z = x tan(theta_s)`` at the elevation ``inc`` < 0.  The exact field is a

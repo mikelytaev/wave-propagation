@@ -20,7 +20,7 @@ Also tabulates the discrete reflection coefficient of the ghost-node closures
 the DMFT / classical FD PE) against the exact Leontovich coefficient.
 
 Writes ``impedance_exact.json``, ``impedance_grid.json``, ``impedance_refl_error.json`` and figures into
-``papers/terrain_transform/figures``.  Run::
+``wave-propagation-papers/terrain_transform/figures``.  Run::
 
     python scripts/terrain_transform_impedance.py [refl] [grid] [exact]
 """
@@ -41,7 +41,8 @@ from pywaveprop.helmholtz_ssf_jax import impedance_alpha  # noqa: E402
 from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium  # noqa: E402
 from pywaveprop.terrain_transform import OrthogonalTerrainMap  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 FREQ = 3e8
 K0 = 2 * np.pi * FREQ / 3e8
 XS, ZS = -50.0, 30.0           # beam waist

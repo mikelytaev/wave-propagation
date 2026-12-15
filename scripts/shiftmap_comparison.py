@@ -19,7 +19,7 @@ E3 (``absorber``): beams at 1--30 degrees leaving the domain through the top; th
     dx = 2.5 m, dz = 0.1 m for all.
 
 Writes ``shiftmap_comparison_<part>.json`` and figures into
-``papers/terrain_transform/figures``. Run::
+``wave-propagation-papers/terrain_transform/figures``. Run::
 
     python scripts/shiftmap_comparison.py angles slopes absorber
 """
@@ -38,7 +38,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from pywaveprop.grid_optimizer import get_optimal_grid  # noqa: E402
 from pywaveprop.helmholtz_shiftmap_jax import ShiftMapPropagator, ShiftMapTerrain  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 FREQ = 3e8
 K0 = 2 * np.pi
 B = 50.0            # CSP Rayleigh parameter: waist ~ 4 m, divergence ~ 2.3 degrees

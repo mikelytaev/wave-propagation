@@ -1,4 +1,4 @@
-"""Generate the results sections of ``papers/terrain_transform/main.tex`` from the
+"""Generate the results sections of ``wave-propagation-papers/terrain_transform/main.tex`` from the
 JSON files written by the validation and demonstration scripts::
 
     python scripts/terrain_transform_make_tables.py
@@ -6,7 +6,8 @@ JSON files written by the validation and demonstration scripts::
 import json
 import os
 
-DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+DIR = os.path.join(PAPERS, "terrain_transform")
 FIG = os.path.join(DIR, "figures")
 
 

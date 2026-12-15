@@ -25,8 +25,9 @@ from pywaveprop.rwp_jax import (GroundMaterial, PiecewiseLinearNProfileModel, RW
                                 RWPGaussSourceModel, TroposphereModel, create_rwp_model)
 from pywaveprop.terrain_transform import OrthogonalTerrainMap  # noqa: E402
 
-OUT = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures", "grid_compare.json")
-GLEN = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures", "glen_etive_profile.npz")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+OUT = os.path.join(PAPERS, "terrain_transform", "figures", "grid_compare.json")
+GLEN = os.path.join(PAPERS, "terrain_transform", "figures", "glen_etive_profile.npz")
 
 
 class _Grid(Exception):

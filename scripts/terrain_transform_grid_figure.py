@@ -7,7 +7,7 @@ Draws the coordinate lines ``eta = const`` (level curves) and ``xi = const``
 (c) Scottish Highlands terrain (elevation tiles), (d) penetrable wedge with a
 flat sea surface, (e) Bermuda pedestal (bathymetry tiles).
 
-Writes ``papers/terrain_transform/figures/coordinate_grids.png``. Run::
+Writes ``wave-propagation-papers/terrain_transform/figures/coordinate_grids.png``. Run::
 
     python scripts/terrain_transform_grid_figure.py
 """
@@ -22,7 +22,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from pywaveprop.terrain_transform import OrthogonalTerrainMap  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 
 
 def draw(ax, tm, x_max, eta_max, n_xi_lines=24, n_eta_lines=16, scale=1.0, depth=False, title=''):

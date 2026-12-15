@@ -1,7 +1,7 @@
 """Discrete dispersion analysis of the terrain-following rational scheme.
 
 Produces the figures of Section "Discrete dispersion analysis" of
-``papers/terrain_transform/main.tex``:
+``wave-propagation-papers/terrain_transform/main.tex``:
 
 * ``disp_local_equivalence.png`` -- error of the discrete longitudinal
   wavenumber versus the local propagation angle for several metric values
@@ -28,7 +28,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from pywaveprop.propagators._utils import pade_propagator_coefs  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 ALPHA = 1.0 / 12
 
 

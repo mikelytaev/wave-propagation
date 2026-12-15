@@ -24,7 +24,7 @@ part of the error that does not vanish when the grid is refined).
 
 Writes ``shiftmap_efficiency.png``, ``shiftmap_error_vs_angle.png``,
 ``shiftmap_slope_floor.png`` and ``shiftmap_dispersion.json`` into
-``papers/terrain_transform/figures``.  ``$SHIFTMAP_CACHE`` (an .npz path) caches
+``wave-propagation-papers/terrain_transform/figures``.  ``$SHIFTMAP_CACHE`` (an .npz path) caches
 the rational part.  Run::
 
     python scripts/shiftmap_dispersion.py
@@ -40,7 +40,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from pywaveprop.propagators._utils import pade_propagator_coefs  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 K = 2 * np.pi
 BUDGETS = [1e-3, 1e-4, 1e-5]   # rad per wavelength: 0.1 rad over 1e2, 1e3, 1e4 wavelengths
 PLOT_BUDGET = 1e-4

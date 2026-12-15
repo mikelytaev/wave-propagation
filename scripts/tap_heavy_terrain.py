@@ -23,7 +23,7 @@ Environmental spread: the terrain-following solution with medium-dry ground
 instead of wet, and with the refractivity gradient 0.118 +- 0.039 M/m.
 
 Writes ``heavy_terrain.json``, ``heavy_terrain_runs/`` and figures into
-``papers/terrain_transform/figures``.  Run::
+``wave-propagation-papers/terrain_transform/figures``.  Run::
 
     python scripts/tap_heavy_terrain.py [tf] [apcheck] [st] [check] [report]
 """
@@ -50,7 +50,8 @@ from pywaveprop.rwp_jax import (GroundMaterial, PiecewiseLinearNProfileModel, RW
                                 RWPGaussSourceModel, TroposphereModel, create_rwp_model, rwp_tf_forward_task)
 from pywaveprop.terrain_transform import OrthogonalTerrainMap  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 RUNS = os.path.join(FIG_DIR, "heavy_terrain_runs")
 P1, P2 = (56.6064, -4.9986), (56.645, -5.05)
 FREQ_HZ = 100e6

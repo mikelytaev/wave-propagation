@@ -35,7 +35,8 @@ from pywaveprop.rwp_jax import (PiecewiseLinearNProfileModel, RWPComputationalPa
                                 RWPGaussSourceModel, TroposphereModel, create_rwp_model, rwp_tf_forward_task)
 from pywaveprop.terrain_transform import OrthogonalTerrainMap  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 P1, P2 = (57.2163, -4.9214), (57.40, -4.60)
 FREQ_HZ = 300e6
 ANT_AGL = 30.0

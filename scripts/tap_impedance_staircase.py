@@ -14,7 +14,7 @@ above the evaluated region.  On flat ground the same code reproduces the exact
 field (validation case ``theta_s = 0``).
 
 Writes ``impedance_staircase.json`` and ``impedance_staircase_*.png`` into
-``papers/terrain_transform/figures``.  Run::
+``wave-propagation-papers/terrain_transform/figures``.  Run::
 
     python scripts/tap_impedance_staircase.py [validate] [table] [tf] [refine] [plot]
 """
@@ -35,7 +35,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pywaveprop.propagators._utils import pade_propagator_coefs  # noqa: E402
 from terrain_transform_impedance import GROUNDS, K0, exact_field, leontovich_d  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 OUT = os.path.join(FIG_DIR, "impedance_staircase.json")
 OUT_TF = os.path.join(FIG_DIR, "impedance_staircase_tf.json")
 ABSORB_M = 150.0

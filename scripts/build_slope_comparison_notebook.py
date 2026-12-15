@@ -1,4 +1,4 @@
-"""Build ``papers/tap2026/slope_comparison.ipynb``.
+"""Build ``wave-propagation-papers/tap2026/slope_comparison.ipynb``.
 
 The notebook compares the one-way terrain-following PE and the staircase of
 the package (``pywaveprop/rwp_jax.py``) against exact reference solutions
@@ -18,7 +18,8 @@ import sys
 import nbformat as nbf
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NB_PATH = os.path.join(HERE, "..", "papers", "tap2026", "slope_comparison.ipynb")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(HERE, "..", "..", "wave-propagation-papers"))
+NB_PATH = os.path.join(PAPERS, "tap2026", "slope_comparison.ipynb")
 
 MD = nbf.v4.new_markdown_cell
 CODE = nbf.v4.new_code_cell
@@ -60,8 +61,9 @@ from the incident field prescribed on the starting trajectory.
 
 cells.append(CODE("""get_ipython().run_line_magic('matplotlib', 'inline')
 import sys, os, time, json
-sys.path.insert(0, os.path.abspath('../..'))            # repository root
-sys.path.insert(0, os.path.abspath('../../scripts'))    # scripts/
+ROOT = os.environ.get('PYWAVEPROP_ROOT', os.path.abspath('../../wave-propagation'))   # the library checkout
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, 'scripts'))
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy.special import hankel1
@@ -313,7 +315,7 @@ CASES = [
     dict(name='wet ground V, slope 20 deg, beam -5 deg (reflected 35 deg, grazing 25 deg)',
          ground='wet ground', slope=20.0, inc=-5.0, x_max=600.0, pol='V'),
 ]
-CACHE = os.path.abspath('../../papers/tap2026/slope_comparison_case_results.pkl')
+CACHE = os.path.abspath('slope_comparison_case_results.pkl')
 
 def runner_fingerprint():
     '''Hash of the code behind the results: the runner with its helpers, the exact
@@ -510,7 +512,7 @@ print('wrote', NB_PATH, f'({len(cells)} cells)')
 
 if '--execute' in sys.argv:
     import nbclient
-    nb_dir = os.path.abspath(os.path.join(HERE, '..', 'papers', 'tap2026'))
+    nb_dir = os.path.join(PAPERS, 'tap2026')
     client = nbclient.NotebookClient(nb, timeout=7200, kernel_name='python3',
                                      allow_errors=False,
                                      resources={'metadata': {'path': nb_dir}})

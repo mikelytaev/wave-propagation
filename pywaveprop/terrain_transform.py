@@ -4,7 +4,7 @@ Orthogonal terrain-following coordinates for the rational one-way Helmholtz solv
 The physical domain bounded by an irregular boundary (terrain in tropospheric
 propagation, the seabed in underwater acoustics) is mapped onto a rectangle
 ``(xi, eta)``. The map is built in two stages (see
-``papers/terrain_transform/main.tex`` for the derivation):
+``wave-propagation-papers/terrain_transform/main.tex`` for the derivation):
 
 1. a family of *level curves* ``z = Z(x, eta)``, ``eta = const``, that starts at
    the boundary and relaxes to horizontal lines.  It is the harmonic extension of

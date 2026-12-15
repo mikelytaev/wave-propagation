@@ -10,7 +10,7 @@ starting trajectory and on the vertical line respectively) and use the same
 aperture and precision; the error is the maximum of ``|u - u_exact|`` relative
 to the maximum of ``|u_exact|`` over the domain above the ground.
 
-Writes ``slope_exact.json`` and figures into ``papers/terrain_transform/figures``.
+Writes ``slope_exact.json`` and figures into ``wave-propagation-papers/terrain_transform/figures``.
 
 Run::
 
@@ -35,7 +35,8 @@ from pywaveprop.helmholtz_jax import (ConstWaveSpeedModel, PiecewiseLinearTerrai
 from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium  # noqa: E402
 from pywaveprop.terrain_transform import OrthogonalTerrainMap  # noqa: E402
 
-FIG_DIR = os.path.join(os.path.dirname(__file__), "..", "papers", "terrain_transform", "figures")
+PAPERS = os.environ.get('PYWAVEPROP_PAPERS', os.path.join(os.path.dirname(__file__), "..", "..", "wave-propagation-papers"))
+FIG_DIR = os.path.join(PAPERS, "terrain_transform", "figures")
 FREQ = 3e8
 K0 = 2 * np.pi * FREQ / 3e8
 XS, ZS, B = -50.0, 30.0, 100.0      # beam waist and Rayleigh parameter

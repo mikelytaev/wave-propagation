@@ -1,7 +1,7 @@
 """Coordinate grids for the radio examples only (Gaussian hill, 20 degree slope,
 Scottish Highlands), laid out for a two-column journal page.
 
-Writes ``papers/terrain_transform/figures/coordinate_grids_rwp.png``. Run::
+Writes ``wave-propagation-papers/terrain_transform/figures/coordinate_grids_rwp.png``. Run::
 
     python scripts/terrain_transform_grid_figure_rwp.py
 """
