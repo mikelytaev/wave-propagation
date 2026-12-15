@@ -12,10 +12,16 @@ Tests for the orthogonal terrain-following coordinates
   conducting slope) is reproduced to well below the staircase error;
 * the Leontovich impedance condition: discrete reflection coefficient of the
   compact closure, and an exact beam reflected by a sloping impedance plane;
+* the slope examples of the AWPL letter (``papers/awpl``): beams reflected by
+  slopes of 5 to 30 degrees over a perfect conductor and over wet, dry and sea
+  grounds, the terrain-following solver against the package staircase on the
+  same grid (``TEST_SLOW=1`` runs them: about seven minutes);
 * the troposphere and underwater front-ends run end to end.
 """
+import os
 import unittest
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from scipy.special import hankel1
@@ -27,7 +33,7 @@ from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFM
 from pywaveprop.helmholtz_ssf_jax import impedance_alpha
 from pywaveprop.rwp_jax import (GroundMaterial, PiecewiseLinearNProfileModel, ProxyWaveSpeedModel, RWPComputationalParams, RWPGaussSourceModel, TroposphereModel,
                                 create_rwp_model, create_rwp_ssf_model, rwp_forward_task)
-from pywaveprop.rwp_field import TerrainFollowingRWPField
+from pywaveprop.rwp_field import RWPField, TerrainFollowingRWPField
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 from pywaveprop.uwa_jax import UnderwaterEnvironmentModel, UnderwaterLayerModel, UWAGaussSourceModel, uwa_forward_task
 from pywaveprop.uwa_utils import UWAComputationalParams
@@ -39,6 +45,62 @@ def _fd_metrics(m, xi, eta):
     te = np.gradient(X, eta, axis=1), np.gradient(Z, eta, axis=1)
     cos = (tx[0] * te[0] + tx[1] * te[1]) / np.hypot(*tx) / np.hypot(*te)
     return cos, np.hypot(*tx), np.hypot(*te)
+
+
+def csp_beam(k, x, z, xs, zs, ang, b=100.0):
+    """Complex-source-point beam: the waist ``(xs, zs)``, the axis at the elevation ``ang``."""
+    r = np.sqrt((x - xs - 1j * b * np.cos(ang)) ** 2 + (z - zs - 1j * b * np.sin(ang)) ** 2)
+    return 0.25j * hankel1(0, k * r)
+
+
+def pec_slope_exact(k, slope_deg, inc_deg, xs, zs):
+    """Field of a CSP beam reflected by the perfectly conducting slope ``z = x tan(slope)``:
+    the beam and its mirror image in the slope.  The beam leaves the waist ``(xs, zs)``
+    at the elevation ``inc_deg`` < 0."""
+    s = np.tan(np.radians(slope_deg))
+    n = np.array([-s, 1.0]) / np.hypot(s, 1.0)
+    refl = np.eye(2) - 2 * np.outer(n, n)
+    ri = refl @ np.array([xs, zs])
+    ei = refl @ np.array([np.cos(np.radians(inc_deg)), np.sin(np.radians(inc_deg))])
+
+    def exact(x, z):
+        x, z = np.asarray(x, dtype=float), np.asarray(z, dtype=float)
+        return csp_beam(k, x, z, xs, zs, np.radians(inc_deg)) - csp_beam(k, x, z, ri[0], ri[1], np.arctan2(ei[1], ei[0]))
+    return exact
+
+
+def impedance_slope_exact(k, slope_deg, eps, pol, xs, zs, inc_deg=-5.0, dphi_deg=2.0, n_phi=4001, chunk=4096):
+    """Gaussian beam of the angular width ``dphi_deg`` as a sum of ``n_phi`` plane waves, each
+    reflected by the sloping plane with the Leontovich coefficient: exact for the impedance
+    condition.  The beam leaves the waist ``(xs, zs)`` at the elevation ``inc_deg`` < 0; the
+    plane waves cover six beam widths on either side of the axis.  The field is evaluated
+    in jitted blocks of ``chunk`` points."""
+    th = np.radians(slope_deg)
+    c, s = np.cos(th), np.sin(th)
+    xc, zc = xs * c + zs * s, -xs * s + zs * c                    # the waist in the coordinates of the slope
+    phi0 = th - np.radians(inc_deg)
+    dphi = np.radians(dphi_deg)
+    phi = np.linspace(max(phi0 - 6 * dphi, 1e-3), min(phi0 + 6 * dphi, np.pi / 2 - 1e-3), n_phi)
+    d = np.sqrt(complex(eps) - 1)
+    d = -d if d.imag < 0 else d
+    d = d if pol == 'H' else d / eps
+    refl, kx, kz = (jnp.asarray(a) for a in ((np.sin(phi) - d) / (np.sin(phi) + d), k * np.cos(phi), k * np.sin(phi)))
+    w = jnp.asarray(np.exp(-((phi - phi0) / dphi) ** 2 - 1j * k * (xc * np.cos(phi) - zc * np.sin(phi)))
+                    * np.gradient(phi))
+
+    @jax.jit
+    def block(X, Z):                                              # X, Z: (chunk, 1), the slope coordinates
+        up = jnp.exp(1j * kz * Z)
+        return (jnp.exp(1j * kx * X) * (jnp.conj(up) + refl * up)) @ w
+
+    def exact(x, z):
+        x, z = np.asarray(x, dtype=float), np.asarray(z, dtype=float)
+        xp, zp = (x * c + z * s).ravel(), (-x * s + z * c).ravel()
+        n = xp.size
+        xp, zp = np.concatenate([xp, np.zeros(-n % chunk)]), np.concatenate([zp, np.zeros(-n % chunk)])
+        out = [np.asarray(block(xp[i:i + chunk, None], zp[i:i + chunk, None])) for i in range(0, xp.size, chunk)]
+        return np.concatenate(out)[:n].reshape(x.shape)
+    return exact
 
 
 class TestOrthogonalTerrainMap(unittest.TestCase):
@@ -143,18 +205,7 @@ class TestExactSlope(unittest.TestCase):
     def test_reflected_beam(self):
         freq, k0 = 3e8, 2 * np.pi
         slope = np.tan(np.radians(10.0))
-        xs, zs, b, alpha = -50.0, 30.0, 100.0, np.radians(-10.0)
-
-        def csp(x, z, x0, z0, ang):
-            r = np.sqrt((x - x0 - 1j * b * np.cos(ang)) ** 2 + (z - z0 - 1j * b * np.sin(ang)) ** 2)
-            return 1j / 4 * hankel1(0, k0 * r)
-        n = np.array([-slope, 1.0]) / np.hypot(slope, 1.0)
-        refl = np.eye(2) - 2 * np.outer(n, n)
-        ri = refl @ np.array([xs, zs])
-        ei = refl @ np.array([np.cos(alpha), np.sin(alpha)])
-
-        def exact(x, z):
-            return csp(x, z, xs, zs, alpha) - csp(x, z, ri[0], ri[1], np.arctan2(ei[1], ei[0]))
+        exact = pec_slope_exact(k0, 10.0, -10.0, -50.0, 30.0)
         x_max = 250.0
         relief = slope * x_max
         xb = np.linspace(-2000, x_max + 2000, 4001)
@@ -190,28 +241,6 @@ class TestExactSlope(unittest.TestCase):
 
 class TestImpedanceGround(unittest.TestCase):
 
-    @staticmethod
-    def _sloping_impedance_beam(slope_deg, eps, pol, k0, xs=-50.0, zs=30.0, inc_deg=-5.0, dphi=np.radians(2.0)):
-        """Gaussian beam as a sum of plane waves, each reflected by the sloping
-        plane with the Leontovich coefficient: exact for the impedance condition."""
-        th = np.radians(slope_deg)
-        c, s = np.cos(th), np.sin(th)
-        xc, zc = xs * c + zs * s, -xs * s + zs * c
-        phi0 = th - np.radians(inc_deg)
-        phi = np.linspace(max(phi0 - 6 * dphi, 1e-3), phi0 + 6 * dphi, 3001)
-        d = np.sqrt(complex(eps) - 1)
-        d = d if pol == 'H' else d / eps
-        refl = (np.sin(phi) - d) / (np.sin(phi) + d)
-        w = np.exp(-((phi - phi0) / dphi) ** 2 - 1j * k0 * (xc * np.cos(phi) - zc * np.sin(phi))) * np.gradient(phi)
-
-        def f(x, z):
-            x, z = np.asarray(x, dtype=float), np.asarray(z, dtype=float)
-            xp, zp = (x * c + z * s).ravel()[:, None], (-x * s + z * c).ravel()[:, None]
-            e = np.exp(1j * k0 * np.cos(phi) * xp)
-            v = (e * (np.exp(-1j * k0 * np.sin(phi) * zp) + refl * np.exp(1j * k0 * np.sin(phi) * zp))) @ w
-            return v.reshape(x.shape)
-        return f
-
     def test_compact_closure_reflection(self):
         """|R_h - R| <= 2 |1 - S/q| / (S/q), S = 3 sin q / (2 + cos q), for any passive ground."""
         theta = np.radians(np.linspace(0.5, 85, 200))
@@ -240,7 +269,7 @@ class TestImpedanceGround(unittest.TestCase):
         mp = HelmholtzMeshParams2D(x_size_m=x_max, z_size_m=z_top - relief, dx_output_m=5.0, dz_output_m=1.0)
         eps = 25 + 1.2j
         for pol in ('H', 'V'):
-            exact = self._sloping_impedance_beam(slope_deg, eps, pol, k0)
+            exact = impedance_slope_exact(k0, slope_deg, eps, pol, -50.0, 30.0)
             tf = TerrainFollowingHelmholtzPropagator.create(
                 freq, tm, med, k0 * np.sin(np.radians(35.0)), (k0, k0), 0.1, mp, rational_approx_order=(7, 8),
                 lower_bc='impedance', lower_impedance_alpha=impedance_alpha(k0, eps, pol))
@@ -251,6 +280,171 @@ class TestImpedanceGround(unittest.TestCase):
             inside = zo < z_top - 50
             err = np.abs(u - ue)[inside].max() / np.abs(ue[inside]).max()
             self.assertLess(err, 5e-3, pol)
+
+
+class _ExactFieldSourceModel:
+    """Source model for ``rwp_jax`` whose aperture is a prescribed field on the vertical
+    line ``x = 0`` (zero below the ground)."""
+
+    def __init__(self, freq_hz, field, polarization, max_angle_deg):
+        self.freq_hz, self.field = freq_hz, field
+        self.polarization, self.max_angle_deg = polarization, max_angle_deg
+
+    def aperture(self, z):
+        z = np.asarray(z)
+        return jnp.asarray(np.where(z >= 0.0, self.field(np.zeros_like(z), z), 0.0))
+
+
+def _rwp_model_on_grid(src, env, params, beta, dx, dz):
+    """The staircase of ``rwp_jax`` on the prescribed steps and reference wavenumber instead
+    of the grid its optimizer selects: the model that ``create_rwp_model`` builds is kept
+    whole (medium, terrain, ground condition) and only its grid is replaced."""
+    own = create_rwp_model(src, env, params)
+    if own.has_lower_nlbc:
+        raise NotImplementedError('the lower NLBC of a flat ground belongs to the grid it is created on')
+    impedance = own.lower_impedance
+    return RationalHelmholtzPropagator(
+        order=own.order, beta=beta, dx_m=dx, dz_m=dz,
+        x_n=int(np.ceil(params.max_range_m / dx)) + 1, z_n=int(np.ceil(params.max_height_m / dz)) + 1,
+        x_grid_scale=int(round(params.dx_m / dx)), z_grid_scale=int(round(params.dz_m / dz)),
+        freq_hz=own.freq_hz, wave_speed=own.wave_speed,
+        lower_terrain=own.lower_terrain, lower_layer=own.lower_layer,
+        lower_impedance_alpha=None if impedance is None else impedance[0],
+        impedance_closure='compact' if impedance is None else impedance[1])
+
+
+class _SlopeCase:
+    """One slope example of the AWPL letter (``papers/awpl/scripts/slope_cases.py``): the
+    exact reference, the coordinate map, the two solvers and the error metric."""
+
+    FREQ, C0 = 3e8, 3e8
+    K = 2 * np.pi * FREQ / C0
+    GROUNDS = {'wet': 25 + 1.2j, 'dry': 4 + 0.006j, 'sea': 70 + 300j}       # relative permittivities at 300 MHz
+    ORDER, PRECISION = (7, 8), 1e-2
+    DX_OUT, DZ_OUT = 2.5, 0.25                                              # output steps, m
+
+    def __init__(self, ground, pol, slope_deg, inc_deg, x_max):
+        self.pec = ground == 'PEC'
+        self.pol = 'H' if self.pec else pol
+        self.eps = None if self.pec else self.GROUNDS[ground]
+        self.s = np.tan(np.radians(slope_deg))
+        self.x_max = float(x_max)
+        relief = self.s * self.x_max
+        self.L = 2.2 * relief
+        self.z_top = relief + max(400.0, self.L + 100.0)
+        self.z_size = self.z_top - relief
+        # the xi domain starts left of the illuminated patch (the trajectories drift along the
+        # slope while they descend through the transition layer) and ends 250 m past x_max
+        self.x_min = -(np.sin(np.radians(slope_deg)) * self.L * 0.6 + 60.0)
+        self.xi_span = self.x_max + 250.0 - self.x_min
+        self.theta_max = abs(inc_deg) + 2 * slope_deg + 5.0                  # aperture, deg
+        # the beam waist 300 m upstream of the domain, the impact point at mid-range
+        t_abs = np.tan(np.radians(abs(inc_deg)))
+        xs = -50.0 - 300.0 * np.cos(np.radians(inc_deg))
+        zs = (self.s + t_abs) * (self.x_max / 2.0) - t_abs * xs
+        self.exact = pec_slope_exact(self.K, slope_deg, inc_deg, xs, zs) if self.pec else \
+            impedance_slope_exact(self.K, slope_deg, self.eps, self.pol, xs, zs, inc_deg)
+        xb = np.linspace(self.x_min - 1600.0, self.x_max + 1600.0, 4001)
+        self.tmap = OrthogonalTerrainMap(xb, self.s * xb, x_max_m=self.x_max, transition_m=self.L,
+                                         z_ref_m=relief, smoothing_m=0.0, mirror_start=False,
+                                         dx_fine_m=0.5, pad_m=1500.0, x_min_m=self.x_min)
+        self.lower = {} if self.pec else dict(lower_bc='impedance',
+                                              lower_impedance_alpha=impedance_alpha(self.K, self.eps, self.pol),
+                                              impedance_closure='compact')
+
+    def mask(self, x, z):
+        """Evaluation region of the error: above the slope (2 m margin), below the top layer."""
+        return (z >= self.s * x + 2.0) & (z < self.z_top - 50.0)
+
+    def error(self, u, ue, m):
+        return float(np.abs(u - ue)[m].max() / np.abs(ue)[m].max())
+
+    def terrain_following(self):
+        """The terrain-following solver on the grid of its optimizer: the error and the
+        grid ``(beta, dxi, deta)``."""
+        med = TFMedium(k2_above=lambda x, z: np.full(np.shape(z), self.K ** 2, dtype=complex))
+        kz_max = min(1.15 * self.K * np.sin(np.radians(self.theta_max)), 0.97 * self.K)
+        mp = HelmholtzMeshParams2D(x_size_m=self.xi_span, z_size_m=self.z_size,
+                                   dx_output_m=self.DX_OUT, dz_output_m=self.DZ_OUT)
+        p = TerrainFollowingHelmholtzPropagator.create(self.FREQ, self.tmap, med, kz_max, (self.K, self.K),
+                                                       self.PRECISION, mp, rational_approx_order=self.ORDER,
+                                                       upper_bc='nlbc', **self.lower)
+        x0, z0 = p.initial_points()
+        u = np.asarray(p.compute(jnp.asarray(self.exact(x0, z0))))
+        x, z = p.output_metrics()
+        ue = self.exact(x, z) * np.exp(-1j * float(p.beta) * (np.asarray(p.x_output_grid()) - p.x_min_m)[:, None])
+        return self.error(u, ue, self.mask(x, z)), (float(p.beta), float(p.dx_m), float(p.dz_m))
+
+    def staircase(self, beta, dx, dz):
+        """The package staircase of ``rwp_jax`` on the Cartesian domain ``[0, x_max] x [0, z_top]``
+        with the steps and the reference wavenumber of the terrain-following run, started
+        from the exact field on ``x = 0``."""
+        terrain = PiecewiseLinearTerrainModel(np.array([0.0, self.x_max]), np.array([0.0, self.s * self.x_max]))
+        material = None if self.pec else GroundMaterial(eps=self.eps.real, sigma=self.eps.imag / (60.0 * (self.C0 / self.FREQ)))
+        env = TroposphereModel(M0=0.0, slope=0.0, terrain=terrain, ground_material=material)    # homogeneous troposphere
+        src = _ExactFieldSourceModel(self.FREQ, self.exact, self.pol, self.theta_max)
+        params = RWPComputationalParams(max_range_m=self.x_max, max_height_m=self.z_top, max_angle_deg=self.theta_max,
+                                        dx_m=self.DX_OUT, dz_m=self.DZ_OUT, precision=self.PRECISION)
+        params.rational_approx_order = self.ORDER
+        model = _rwp_model_on_grid(src, env, params, beta, dx, dz)
+        f = RWPField(x_grid=model.x_output_grid(), z_grid=model.z_output_grid(), freq_hz=self.FREQ,
+                     field=model.compute(src.aperture(model.z_computational_grid())))
+        X, Z = np.meshgrid(f.x_grid, f.z_grid, indexing='ij')
+        ue = self.exact(X, Z) * np.exp(-1j * float(model.beta) * X)
+        return self.error(np.asarray(f.field), ue, self.mask(X, Z))
+
+
+# the slope cases of the AWPL letter need about seven minutes and up to 10 GB of memory
+SLOW = os.environ.get('TEST_SLOW', '').lower() not in ('', '0', 'false', 'no', 'off')
+
+
+@unittest.skipUnless(SLOW, 'set TEST_SLOW=1: about seven minutes and up to 10 GB of memory')
+class TestAwplSlopeCases(unittest.TestCase):
+    """The eight slope examples of the AWPL letter (Table I; ``papers/awpl/scripts/slope_cases.py``).
+
+    A Gaussian beam at 300 MHz in a homogeneous medium meets the plane slope
+    ``z = x tan(theta_s)`` at the elevation ``inc`` < 0.  The exact field is a
+    complex-source-point beam and its mirror image (perfect conductor) or a superposition
+    of plane waves with the Leontovich reflection coefficient (impedance ground).  The
+    terrain-following solver runs on the grid of its optimizer for the precision 1e-2,
+    with the Pade approximant (7,8) and the NLBC on top; the package staircase runs on
+    the same grid (the same steps, reference wavenumber and approximant).  The error is
+    ``max |u - u_exact| / max|u_exact|`` above the slope, below the top 50 m of the domain.
+
+    Table I: the terrain-following error is 2.3e-3 or less, up to a reflected beam at 70
+    degrees; the staircase error (0.11--0.51) is two to three orders of magnitude larger.
+    """
+
+    def _check(self, *case):
+        c = _SlopeCase(*case)
+        err_tf, (beta, dx, deta) = c.terrain_following()
+        err_st = c.staircase(beta, dx, deta)
+        self.assertLess(err_tf, 5e-3)
+        self.assertLess(10 * err_tf, err_st)
+
+    def test_pec_h_slope_10_beam_10(self):
+        self._check('PEC', 'H', 10.0, -10.0, 600.0)
+
+    def test_pec_h_slope_20_beam_10(self):
+        self._check('PEC', 'H', 20.0, -10.0, 500.0)
+
+    def test_pec_h_slope_30_beam_10(self):
+        self._check('PEC', 'H', 30.0, -10.0, 400.0)
+
+    def test_pec_h_slope_20_beam_25(self):
+        self._check('PEC', 'H', 20.0, -25.0, 500.0)
+
+    def test_wet_h_slope_10_beam_10(self):
+        self._check('wet', 'H', 10.0, -10.0, 600.0)
+
+    def test_wet_v_slope_10_beam_5(self):
+        self._check('wet', 'V', 10.0, -5.0, 600.0)
+
+    def test_dry_v_slope_20_beam_10(self):
+        self._check('dry', 'V', 20.0, -10.0, 500.0)
+
+    def test_sea_v_slope_5_beam_5(self):
+        self._check('sea', 'V', 5.0, -5.0, 600.0)
 
 
 class TestFrontEnds(unittest.TestCase):
