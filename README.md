@@ -34,7 +34,7 @@ loss = field.path_loss()
 - The rational finite-difference solver supports Padé and rational interpolation,
   transparent boundaries, layered underwater media, range-dependent profiles,
   irregular terrain, vegetation and rough sea surfaces.
-- [Knife-edge diffraction](docs/source/knife_edge.rst) supports multiple screens
+- [Knife-edge diffraction](docs/source/knife_edge.md) supports multiple screens
   with experimental reflected sweeps or a matrix-free JAX GMRES solve
   (`reflection_solver="gmres"`). Compare JAX PE against the included
   `pywaveprop.kediffraction.KnifeEdgeDiffractionCalculator` reference in the
@@ -44,7 +44,7 @@ loss = field.path_loss()
 - Radio propagation also supports split-step Fourier (`ssf`), rank-adaptive
   Fourier (`rassf`) and wavelets (`ssw`) via `params.approx_method`.
 
-See the [migration guide](docs/source/migration.rst), [solver limitations](docs/source/propagators.rst)
+See the [migration guide](docs/source/migration.md), [solver limitations](docs/source/propagators.md)
 and [examples](docs/source/notebooks). Run the independent RAM check with
 `python -m pip install ".[test,reference]"` followed by
 `python -m pytest -s tests/pywaveprop_jax/test_ram_comparison.py`.
