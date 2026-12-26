@@ -37,7 +37,7 @@ import numpy as np
 from jax import tree_util
 
 from pywaveprop.grid_optimizer import get_optimal_grid, get_last_ratinterp_xi_bounds
-from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
+from pywaveprop.helmholtz_common import HelmholtzMeshParams2D, static_field
 from pywaveprop.helmholtz import RationalHelmholtzPropagator
 from pywaveprop.utils.approximation import pade_propagator_coefs, polynomial_roots
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
@@ -190,7 +190,14 @@ class TFMedium:
     rho_below: float = 1.0
 
 
+@tree_util.register_dataclass
+@dataclass(init=False, eq=False, repr=False)
 class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
+
+    tables: dict
+    flux_order: int = static_field()
+    alpha: float = static_field()
+    x_min_m: float = static_field()
 
     @classmethod
     def create(cls, freq_hz: float, terrain_map: OrthogonalTerrainMap, medium: TFMedium,
@@ -545,13 +552,9 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
             raise ValueError("lower_bc='impedance' needs lower_impedance_alpha")
         if impedance_closure not in ('compact', 'mirror'):
             raise ValueError("impedance_closure must be 'compact' or 'mirror'")
-        self.impedance_closure = impedance_closure
-        self.lower_impedance_alpha = None if lower_impedance_alpha is None else complex(lower_impedance_alpha)
         if upper_bc not in ('nlbc', 'dirichlet'):
             raise ValueError("upper_bc must be 'nlbc' or 'dirichlet'")
         self.tables = tables
-        self.lower_bc = lower_bc
-        self.upper_bc = upper_bc
         self.terrain_map = terrain_map
         self.x_min_m = float(x_min_m)
         self.flux_order = int(flux_order)
@@ -565,6 +568,10 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
                          x_grid_scale=x_grid_scale, z_grid_scale=z_grid_scale, freq_hz=freq_hz,
                          wave_speed=None, coefs=coefs, upper_nlbc_coefs=upper_nlbc_coefs,
                          approx_method=approx_method, xi_bounds=xi_bounds)
+        self.lower_bc = lower_bc
+        self.upper_bc = upper_bc
+        self.lower_impedance_alpha = None if lower_impedance_alpha is None else complex(lower_impedance_alpha)
+        self.impedance_closure = impedance_closure
         nlbc_given = upper_nlbc_coefs is not None and not stretched_nlbc
         if tables is not None and 'm_top' not in tables:
             tables.update(m_top=jnp.ones(z_n), rt_top=jnp.full(z_n, tables['rho_top']),
@@ -586,7 +593,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         # wavelengths, above which consecutive columns coincide and the factor
         # pairs reduce to the identity (pass-through top row)
         n_margin = fm.ceil(4 * 2 * fm.pi / beta / dz_m) + 4
-        self.n_flux = int(min(self.tables['n_lab'] + n_margin, z_n)) if tables is not None else z_n
+        self.n_flux = int(min(self.tables['het'].shape[1] + n_margin, z_n)) if tables is not None else z_n
 
     def stretched_exterior_ratio(self, n_rows=None):
         """Scalar function ``R(s) = u_(N-1) / u_N`` of the decaying solution of the
@@ -673,31 +680,6 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         # the parent uses het at the two upper nodes for the NLBC: identity region
         self.het = self.tables['het_top']
 
-    def _tree_flatten(self):
-        t = self.tables
-        dynamic = (t['het'], t['m'], t['rt'], t['rt_half'], t['het_top'], self.upper_nlbc_coefs, t['h_eta0'],
-                   t['beta_cls'], t['coefs_cls'], t['cls_p'], t['m_top'], t['rt_top'], t['rt_half_top'], t['alpha0'])
-        static = {
-            'order': self.order, 'beta': self.beta, 'dx_m': self.dx_m, 'dz_m': self.dz_m,
-            'x_n': self.x_n, 'z_n': self.z_n, 'coefs': self.coefs_t, 'x_grid_scale': self.x_grid_scale,
-            'z_grid_scale': self.z_grid_scale, 'freq_hz': self.freq_hz, 'approx_method': self.approx_method,
-            'xi_bounds': self.xi_bounds, 'lower_bc': self.lower_bc, 'upper_bc': self.upper_bc,
-            'flux_order': self.flux_order, 'alpha': self.alpha, 'x_min_m': self.x_min_m,
-            'lower_impedance_alpha': self.lower_impedance_alpha, 'impedance_closure': self.impedance_closure,
-            'tables_static': (t['rho_top'], t['n_lab'], t['coarse_dxi'], t['n_c'], t['dxi_p'], t['stretch']),
-        }
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        static = dict(static)
-        rho_top, n_lab, coarse_dxi, n_c, dxi_p, stretch = static.pop('tables_static')
-        tables = dict(het=dynamic[0], m=dynamic[1], rt=dynamic[2], rt_half=dynamic[3], het_top=dynamic[4],
-                      h_eta0=dynamic[6], beta_cls=dynamic[7], coefs_cls=dynamic[8], cls_p=dynamic[9],
-                      m_top=dynamic[10], rt_top=dynamic[11], rt_half_top=dynamic[12], alpha0=dynamic[13],
-                      rho_top=rho_top, n_lab=n_lab, coarse_dxi=coarse_dxi, n_c=n_c, dxi_p=dxi_p, stretch=stretch)
-        return cls(tables=tables, upper_nlbc_coefs=dynamic[5], **static)
-
     # ---------------------------------------------------------- coefficients
     def _columns_at(self, xi):
         """Interpolated (het, m, rt, rt_half) over the whole column at range ``xi``,
@@ -710,7 +692,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         def lerp(tab):
             return (1 - w) * tab[i0] + w * tab[i0 + 1]
 
-        n_lab = t['n_lab']
+        n_lab = t['het'].shape[1]
         het = t['het_top'].at[:n_lab].set(lerp(t['het']))
         m = t['m_top'].at[:n_lab].set(lerp(t['m']))
         rt = t['rt_top'].at[:n_lab].set(lerp(t['rt']))
@@ -913,8 +895,3 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         X[:n_lab] = mt.x[0, 0:2 * n_lab:2]
         Z[:n_lab] = mt.z[0, 0:2 * n_lab:2]
         return X, Z
-
-
-tree_util.register_pytree_node(TerrainFollowingHelmholtzPropagator,
-                               TerrainFollowingHelmholtzPropagator._tree_flatten,
-                               TerrainFollowingHelmholtzPropagator._tree_unflatten)

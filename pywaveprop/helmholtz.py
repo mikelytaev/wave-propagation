@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+from dataclasses import InitVar, dataclass
+from typing import Callable
 from functools import partial
 
 from jax import tree_util
@@ -8,7 +9,7 @@ import lineax
 from jax import numpy as jnp
 
 from pywaveprop.grid_optimizer import get_optimal_grid, get_last_ratinterp_xi_bounds
-from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
+from pywaveprop.helmholtz_common import HelmholtzMeshParams2D, static_field
 from pywaveprop.utils.boundary import bessel_ratio_4th_order, sqr_eq
 from pywaveprop.utils.approximation import pade_propagator_coefs, ratinterp_propagator_coefs
 from pywaveprop.transforms.fcc_fourier import FCCAdaptiveFourier
@@ -18,11 +19,12 @@ import cmath as cm
 import math as fm
 
 
+@tree_util.register_dataclass
 @dataclass
 class RegularGrid:
-    start: float
-    dx: float
-    n: int
+    start: float = static_field()
+    dx: float = static_field()
+    n: int = static_field()
 
     def interval_indexes(self, a: float, b: float):
         a_i = min(round(max(a - self.start, 0.0) // self.dx), self.n)
@@ -37,24 +39,6 @@ class RegularGrid:
 
     def __hash__(self):
         return hash((self.start, self.dx, self.n))
-
-    def _tree_flatten(self):
-        dynamic = ()
-        static = {
-            'start': self.start,
-            'dx': self.dx,
-            'n': self.n
-        }
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(**static)
-
-
-tree_util.register_pytree_node(RegularGrid,
-                               RegularGrid._tree_flatten,
-                               RegularGrid._tree_unflatten)
 
 
 class AbstractWaveSpeedModel:
@@ -79,6 +63,7 @@ class AbstractWaveSpeedModel:
         return MultWaveSpeedModel(self, other)
 
 
+@tree_util.register_dataclass
 @dataclass
 class SumWaveSpeedModel(AbstractWaveSpeedModel):
     left: AbstractWaveSpeedModel
@@ -94,20 +79,8 @@ class SumWaveSpeedModel(AbstractWaveSpeedModel):
             raise ValueError('Support error')
         return l, r
 
-    def _tree_flatten(self):
-        dynamic = (self.left, self.right)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(left=dynamic[0], right=dynamic[1])
-
-tree_util.register_pytree_node(SumWaveSpeedModel,
-                               SumWaveSpeedModel._tree_flatten,
-                               SumWaveSpeedModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
 @dataclass
 class MultWaveSpeedModel(AbstractWaveSpeedModel):
     profile: AbstractWaveSpeedModel
@@ -119,20 +92,6 @@ class MultWaveSpeedModel(AbstractWaveSpeedModel):
     def support(self):
         return self.profile.support()
 
-    def _tree_flatten(self):
-        dynamic = (self.profile, self.scalar)
-        static = {}
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(profile=dynamic[0], scalar=dynamic[1])
-
-tree_util.register_pytree_node(MultWaveSpeedModel,
-                               MultWaveSpeedModel._tree_flatten,
-                               MultWaveSpeedModel._tree_unflatten)
-
-
 
 class AbstractTerrainModel:
 
@@ -143,31 +102,24 @@ class AbstractTerrainModel:
         return self(x_grid.array_grid(0, 100000000))
 
 
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class PiecewiseLinearTerrainModel(AbstractTerrainModel):
 
-    def __init__(self, x_grid_m: jax.Array, height: jax.Array):
-        self.x_grid_m = jnp.array(x_grid_m)
-        self.height = jnp.array(height)
+    x_grid_m: jax.Array
+    height: jax.Array
+
+    def __post_init__(self):
+        self.x_grid_m = jnp.asarray(self.x_grid_m)
+        self.height = jnp.asarray(self.height)
 
     def __call__(self, x):
         return jnp.interp(x, self.x_grid_m, self.height,
                           left='extrapolate', right='extrapolate')
 
-    def _tree_flatten(self):
-        dynamic = (self.x_grid_m, self.height)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(x_grid_m=dynamic[0], height=dynamic[1])
-
-
-tree_util.register_pytree_node(PiecewiseLinearTerrainModel,
-                               PiecewiseLinearTerrainModel._tree_flatten,
-                               PiecewiseLinearTerrainModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class LowerLayerModel:
     """Range-dependent slab lying on top of the lower terrain (vegetation canopy,
     snow cover, ...), modelled as a heterogeneity of the wavenumber.
@@ -179,70 +131,40 @@ class LowerLayerModel:
     slab the heterogeneity becomes ``het + k2_contrast / beta**2``.
     """
 
-    def __init__(self, thickness: AbstractTerrainModel, k2_contrast: complex):
-        self.thickness = thickness
-        self.k2_contrast = complex(k2_contrast)
+    thickness: AbstractTerrainModel
+    k2_contrast: complex = static_field()
 
-    def _tree_flatten(self):
-        return (self.thickness,), {'k2_contrast': self.k2_contrast}
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(thickness=dynamic[0], **static)
+    def __post_init__(self):
+        self.k2_contrast = complex(self.k2_contrast)
 
 
-tree_util.register_pytree_node(LowerLayerModel,
-                               LowerLayerModel._tree_flatten,
-                               LowerLayerModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class ConstWaveSpeedModel(AbstractWaveSpeedModel):
 
-    def __init__(self, c0):
-        self.c0 = c0
+    c0: float
 
     def __call__(self, z):
         return z*0.0 + self.c0
 
-    def _tree_flatten(self):
-        dynamic = (self.c0,)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(c0=dynamic[0])
-
-
-tree_util.register_pytree_node(ConstWaveSpeedModel,
-                               ConstWaveSpeedModel._tree_flatten,
-                               ConstWaveSpeedModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class LinearSlopeWaveSpeedModel(AbstractWaveSpeedModel):
 
-    def __init__(self, c0: float, slope_degrees: float):
-        self.c0 = c0
-        self.slope_degrees = slope_degrees
+    c0: float
+    slope_degrees: float
 
     def __call__(self, z):
         return self.c0 + z * jnp.sin(jnp.radians(self.slope_degrees)) / jnp.cos(jnp.radians(self.slope_degrees))#jnp.tan(jnp.radians(self.slope_degrees))
 
-    def _tree_flatten(self):
-        dynamic = (self.c0, self.slope_degrees)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(c0=dynamic[0], slope_degrees=dynamic[1])
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class PiecewiseLinearWaveSpeedModel(AbstractWaveSpeedModel):
 
-    def __init__(self, z_grid_m: jax.Array, sound_speed: jax.Array):
-        self.z_grid_m = z_grid_m
-        self.sound_speed = sound_speed
+    z_grid_m: jax.Array
+    sound_speed: jax.Array
 
     def __call__(self, z):
         return jnp.interp(z, self.z_grid_m, self.sound_speed,
@@ -251,49 +173,22 @@ class PiecewiseLinearWaveSpeedModel(AbstractWaveSpeedModel):
     def support(self):
         return 0.0, self.z_grid_m[-1]
 
-    def _tree_flatten(self):
-        dynamic = (self.z_grid_m, self.sound_speed)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(z_grid_m=dynamic[0], sound_speed=dynamic[1])
-
-
-tree_util.register_pytree_node(PiecewiseLinearWaveSpeedModel,
-                               PiecewiseLinearWaveSpeedModel._tree_flatten,
-                               PiecewiseLinearWaveSpeedModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class EOFWaveSpeedModel(AbstractWaveSpeedModel):
 
-    def __init__(self, eof_z_grid_m: jax.Array, mean_profile: jax.Array, eof_modes: jax.Array, coefs: jax.Array=None):
-        self.eof_z_grid_m = eof_z_grid_m
-        self.mean_profile = mean_profile
-        self.eof_modes = eof_modes
-        self.coefs = coefs if (coefs != None) else jnp.zeros(eof_modes.shape[1], dtype=complex)
+    eof_z_grid_m: jax.Array
+    mean_profile: jax.Array
+    eof_modes: jax.Array
+    coefs: jax.Array = None
+
+    def __post_init__(self):
+        if self.coefs is None:
+            self.coefs = jnp.zeros(self.eof_modes.shape[1], dtype=complex)
 
     def __call__(self, z: jax.Array):
         return jnp.interp(z, self.eof_z_grid_m, self.mean_profile + self.eof_modes @ self.coefs)
-
-    def _tree_flatten(self):
-        dynamic = (self.coefs,)
-        static = {
-            "eof_z_grid_m": self.eof_z_grid_m,
-            "eof_modes": self.eof_modes,
-            "mean_profile": self.mean_profile,
-        }
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(coefs=dynamic[0], **static)
-
-
-tree_util.register_pytree_node(EOFWaveSpeedModel,
-                               EOFWaveSpeedModel._tree_flatten,
-                               EOFWaveSpeedModel._tree_unflatten)
 
 
 class AbstractRhoModel(AbstractWaveSpeedModel):
@@ -302,24 +197,20 @@ class AbstractRhoModel(AbstractWaveSpeedModel):
         pass
 
 
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class StaircaseRhoModel(AbstractRhoModel):
 
-    def __init__(self, heights, vals):
-        self.heights = jnp.array(heights)
-        self.vals = jnp.array(vals)
+    heights: jax.Array
+    vals: jax.Array
+
+    def __post_init__(self):
+        self.heights = jnp.asarray(self.heights)
+        self.vals = jnp.asarray(self.vals)
 
     def __call__(self, z):
         indexes = jnp.searchsorted(self.heights, z, side='right') - 1
         return self.vals[indexes]
-
-    def _tree_flatten(self):
-        dynamic = (self.heights, self.vals)
-        static = {}
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(heights=dynamic[0], vals=dynamic[1])
 
 
 def interpolate_columns(x, ranges, columns):
@@ -388,6 +279,8 @@ class KnifeEdge:
     z_min_m: float = 0.
 
 
+@tree_util.register_dataclass
+@dataclass(eq=False, repr=False)
 class RationalHelmholtzPropagator:
     """Cartesian rational finite differences for the 2-D Helmholtz equation.
 
@@ -395,6 +288,37 @@ class RationalHelmholtzPropagator:
     2 or 4, explicit factor pairs (coefs), inverse Z-transform contour
     radius and tolerance, or precomputed boundary coefficient arrays.
     """
+
+    order: tuple[int, int] = static_field()
+    beta: float = static_field()
+    dx_m: float = static_field()
+    dz_m: float = static_field()
+    x_n: int = static_field()
+    z_n: int = static_field()
+    x_grid_scale: int = static_field()
+    z_grid_scale: int = static_field()
+    freq_hz: float = static_field()
+    wave_speed: AbstractWaveSpeedModel
+    rho: AbstractRhoModel = None
+    lower_terrain: AbstractTerrainModel = None
+    upper_terrain: AbstractTerrainModel = None
+    coefs: jax.Array = None
+    lower_nlbc_coefs: jax.Array = None
+    upper_nlbc_coefs: jax.Array = None
+    # The reflection function is only needed to build the boundary coefficients.
+    lower_refl_coef_func: InitVar[Callable | None] = None
+    has_lower_nlbc: bool = static_field(default=False)
+    approx_method: str = static_field(default='pade')
+    xi_bounds: tuple[float, float] = static_field(default=None)
+    lower_layer: LowerLayerModel = None
+    z_offset_m: float = static_field(default=0.0)
+    lower_impedance_alpha: complex = static_field(default=None)
+    impedance_closure: str = static_field(default='compact')
+    lower_bc: RobinBC = static_field(default=None)
+    upper_bc: RobinBC = static_field(default=None)
+    z_order: int = static_field(default=4)
+    inv_z_transform_tau: float = static_field(default=None)
+    inv_z_transform_rtol: float = static_field(default=None)
 
     @classmethod
     def create(cls, freq_hz: float, wave_speed, kz_max, k_bounds, precision, mesh_params: HelmholtzMeshParams2D,
@@ -506,101 +430,68 @@ class RationalHelmholtzPropagator:
             impedance_closure=impedance_closure, lower_bc=lower_bc, upper_bc=upper_bc,
         )
 
-    def __init__(self, order: tuple[int, int], beta: float, dx_m: float, dz_m: float, x_n: int, z_n: int,
-                 x_grid_scale: int, z_grid_scale: int, freq_hz: float, wave_speed,
-                 rho=None, lower_terrain=None, upper_terrain=None, coefs=None, lower_nlbc_coefs=None, upper_nlbc_coefs=None,
-                 lower_refl_coef_func=None, has_lower_nlbc: bool = False,
-                 approx_method='pade', xi_bounds=None, lower_layer=None, z_offset_m: float = 0.0,
-                 lower_impedance_alpha=None, impedance_closure='compact', lower_bc=None, upper_bc=None,
-                 z_order=4, inv_z_transform_tau=None, inv_z_transform_rtol=None):
-        if lower_bc is not None and (lower_impedance_alpha is not None or lower_refl_coef_func is not None
-                                     or has_lower_nlbc or lower_terrain is not None):
+    def __post_init__(self, lower_refl_coef_func):
+        if self.lower_bc is not None and (self.lower_impedance_alpha is not None or lower_refl_coef_func is not None
+                                          or self.has_lower_nlbc or self.lower_terrain is not None):
             raise ValueError("local lower_bc requires a flat boundary without reflection or impedance options")
-        self.local_lower_bc, self.local_upper_bc = lower_bc, upper_bc
-        if lower_impedance_alpha is not None:
-            if impedance_closure not in ('compact', 'mirror'):
+        if self.lower_impedance_alpha is not None:
+            if self.impedance_closure not in ('compact', 'mirror'):
                 raise ValueError("impedance_closure must be 'compact' or 'mirror'")
             if lower_refl_coef_func is not None:
                 raise ValueError("lower_impedance_alpha and lower_refl_coef_func are alternative lower boundary "
                                  "conditions")
-            if rho is not None:
+            if self.rho is not None:
                 raise NotImplementedError("lower_impedance_alpha is implemented for the scheme without density (rho)")
-        # None, or (alpha, closure): the Leontovich condition du/dz + alpha u = 0 on the ground
-        # node of every column, imposed by _lower_impedance_rows
-        self.lower_impedance = None if lower_impedance_alpha is None \
-            else (complex(lower_impedance_alpha), impedance_closure)
-        self.order = order
-        self.beta = beta
-        self.dx_m = dx_m
-        self.dz_m = dz_m
-        self.x_n = x_n
-        self.z_n = z_n
-        self.x_grid_scale = x_grid_scale
-        self.z_grid_scale = z_grid_scale
-        self.approx_method = approx_method
-        self.xi_bounds = xi_bounds
-        if coefs is not None:
-            self.coefs_t = coefs
-            self.coefs = jnp.array(coefs, dtype=complex)
-        elif approx_method == 'ratinterp' and xi_bounds is not None:
-            t = ratinterp_propagator_coefs(
-                order=self.order, beta=self.beta, dx=self.dx_m,
-                xi_a=xi_bounds[0], xi_b=xi_bounds[1]
-            )[0]
-            a = [list(v) for v in t]
-            self.coefs = jnp.array(a, dtype=complex)
-            self.coefs_t = a
-        else:
-            t = pade_propagator_coefs(pade_order=self.order, beta=self.beta, dx=self.dx_m)[0]
-            a = [list(v) for v in t]
-            self.coefs = jnp.array(a, dtype=complex)
-            self.coefs_t = a
-        self.freq_hz = freq_hz
-        if z_order not in (2, 4):
+            self.lower_impedance_alpha = complex(self.lower_impedance_alpha)
+
+        self.order = tuple(self.order)
+        if self.xi_bounds is not None:
+            self.xi_bounds = tuple(self.xi_bounds)
+        if self.coefs is None:
+            if self.approx_method == 'ratinterp' and self.xi_bounds is not None:
+                self.coefs = ratinterp_propagator_coefs(
+                    order=self.order, beta=self.beta, dx=self.dx_m,
+                    xi_a=self.xi_bounds[0], xi_b=self.xi_bounds[1]
+                )[0]
+            else:
+                self.coefs = pade_propagator_coefs(pade_order=self.order, beta=self.beta, dx=self.dx_m)[0]
+        self.coefs = jnp.asarray(self.coefs, dtype=complex)
+
+        if self.z_order not in (2, 4):
             raise ValueError("z_order must be 2 or 4")
-        if inv_z_transform_tau is not None and inv_z_transform_tau <= 1:
+        if self.inv_z_transform_tau is not None and self.inv_z_transform_tau <= 1:
             raise ValueError("inverse Z-transform contour radius must exceed one")
-        if inv_z_transform_rtol is not None and inv_z_transform_rtol <= 0:
+        if self.inv_z_transform_rtol is not None and self.inv_z_transform_rtol <= 0:
             raise ValueError("inverse Z-transform tolerance must be positive")
-        self.z_order = z_order
-        self.alpha = 1 / 12 if z_order == 4 else 0.
-        self.inv_z_transform_tau = inv_z_transform_tau or 10 ** (3 / self.x_n)
-        self.inv_z_transform_rtol = inv_z_transform_rtol
-        self.wave_speed = wave_speed
-        self.rho = rho
-        self.lower_terrain = lower_terrain
-        self.upper_terrain = upper_terrain
-        self.lower_layer = lower_layer
-        # Physical height of the lowest grid node: the computational domain is
-        # [z_offset_m, z_offset_m + (z_n - 1) * dz_m] (used to lift the lower
-        # boundary above a rough sea surface, see pywaveprop.rwp.RoughSeaSurface).
-        self.z_offset_m = float(z_offset_m)
-        if self.z_offset_m != 0.0 and any(v is not None for v in (rho, lower_terrain, upper_terrain, lower_layer)):
+        self.alpha = 1 / 12 if self.z_order == 4 else 0.
+        self.inv_z_transform_tau = self.inv_z_transform_tau or 10 ** (3 / self.x_n)
+        # Physical height of the lowest grid node above a rough sea surface.
+        self.z_offset_m = float(self.z_offset_m)
+        if self.z_offset_m != 0.0 and any(v is not None for v in (
+                self.rho, self.lower_terrain, self.upper_terrain, self.lower_layer)):
             raise ValueError("z_offset_m is only supported without rho, terrain and lower layer")
         self._prepare_het_arrays()
-        gamma = (self.het[-1] - self.het[-2]) / self.dz_m
-        # beta_param is the exterior het value at the upper boundary, adjusted
-        # for the linear slope: beta = het[-1] - gamma*z_max.
-        beta_nlbc = self.het[-1] - gamma * (self.z_n - 1) * self.dz_m
-        if upper_bc is not None:
-            upper_nlbc_coefs = jnp.zeros((1, max(order), max(order)), dtype=complex)
-        self.upper_nlbc_coefs = upper_nlbc_coefs if upper_nlbc_coefs is not None else self._calc_upper_nlbc(beta_nlbc, gamma)
+        degree = max(self.order)
+        if self.upper_bc is not None:
+            self.upper_nlbc_coefs = jnp.zeros((1, degree, degree), dtype=complex)
+        elif self.upper_nlbc_coefs is None:
+            gamma = (self.het[-1] - self.het[-2]) / self.dz_m
+            beta_nlbc = self.het[-1] - gamma * (self.z_n - 1) * self.dz_m
+            self.upper_nlbc_coefs = self._calc_upper_nlbc(beta_nlbc, gamma)
 
-        # ``lower_nlbc_coefs`` alone does not switch the lower NLBC on: the pytree
-        # round trip passes the zero placeholder below together with the static
-        # flag, and a zero kernel would turn the Dirichlet row into u_1 = 0.
-        self.has_lower_nlbc = bool(has_lower_nlbc or lower_refl_coef_func is not None)
-        if self.has_lower_nlbc:
-            if lower_nlbc_coefs is not None:
-                self.lower_nlbc_coefs = lower_nlbc_coefs
-            else:
-                self.lower_nlbc_coefs = self._calc_lower_nlbc(lower_refl_coef_func, float(self.het[0].real))
-        else:
-            # Placeholder for jit/pytree consistency; never used when has_lower_nlbc is False.
-            self.lower_nlbc_coefs = jnp.zeros(
-                (self.x_n, max(self.order), max(self.order)), dtype=complex
-            )
+        # The zero placeholder also passes through JAX, so only the flag or
+        # an explicit reflection function can enable the lower boundary kernel.
+        self.has_lower_nlbc = bool(self.has_lower_nlbc or lower_refl_coef_func is not None)
+        if not self.has_lower_nlbc:
+            self.lower_nlbc_coefs = jnp.zeros((self.x_n, degree, degree), dtype=complex)
+        elif self.lower_nlbc_coefs is None:
+            self.lower_nlbc_coefs = self._calc_lower_nlbc(lower_refl_coef_func, float(self.het[0].real))
 
+    @property
+    def lower_impedance(self):
+        if self.lower_impedance_alpha is not None:
+            return self.lower_impedance_alpha, self.impedance_closure
+        return None
 
     def _prepare_het_arrays(self):
         if self.z_offset_m == 0.0:
@@ -691,41 +582,6 @@ class RationalHelmholtzPropagator:
 
     def z_output_grid(self):
         return self.z_computational_grid()[::self.z_grid_scale]
-
-    def _tree_flatten(self):
-        dynamic = (self.wave_speed, self.rho, self.lower_terrain, self.upper_terrain,
-                   self.lower_nlbc_coefs, self.upper_nlbc_coefs, self.lower_layer)
-        static = {
-            'z_order': self.z_order,
-            'inv_z_transform_tau': self.inv_z_transform_tau,
-            'inv_z_transform_rtol': self.inv_z_transform_rtol,
-            'lower_bc': self.local_lower_bc, 'upper_bc': self.local_upper_bc,
-            'order': self.order,
-            'beta': self.beta,
-            'dx_m': self.dx_m,
-            'dz_m': self.dz_m,
-            'x_n': self.x_n,
-            'z_n': self.z_n,
-            'coefs': self.coefs_t,
-            'x_grid_scale': self.x_grid_scale,
-            'z_grid_scale': self.z_grid_scale,
-            'freq_hz': self.freq_hz,
-            'has_lower_nlbc': self.has_lower_nlbc,
-            'approx_method': self.approx_method,
-            'xi_bounds': self.xi_bounds,
-            'z_offset_m': self.z_offset_m,
-            'lower_impedance_alpha': None if self.lower_impedance is None else self.lower_impedance[0],
-            'impedance_closure': 'compact' if self.lower_impedance is None else self.lower_impedance[1],
-        }
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        unf = cls(wave_speed=dynamic[0], rho=dynamic[1], lower_terrain=dynamic[2],
-                  upper_terrain=dynamic[3],
-                  lower_nlbc_coefs=dynamic[4], upper_nlbc_coefs=dynamic[5],
-                  lower_layer=dynamic[6], **static)
-        return unf
 
     def _calc_nlbc(self, diff_eq_solution_ratio, inv_z_transform_rtol, use_jit=True):
         """Generic NLBC computation: convolve a 1D diff-eq solution ratio over the
@@ -990,10 +846,10 @@ class RationalHelmholtzPropagator:
 
     @jax.jit
     def _Crank_Nikolson_propagate(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0), ground_idx=None, density=None):
-        if self.local_upper_bc is not None:
-            upper_bound = self.local_upper_bc.row(self.dz_m, upper=True)
-        if self.local_lower_bc is not None:
-            lower_bound = self.local_lower_bc.row(self.dz_m)
+        if self.upper_bc is not None:
+            upper_bound = self.upper_bc.row(self.dz_m, upper=True)
+        if self.lower_bc is not None:
+            lower_bound = self.lower_bc.row(self.dz_m)
         if self.rho is None:
             return self._Crank_Nikolson_propagate_no_rho_4th_order(
                 a, b, initial, het, lower_bound, upper_bound, ground_idx)
@@ -1082,7 +938,7 @@ class RationalHelmholtzPropagator:
         if not edges:
             field = self.compute(initial)
             return (field, jnp.asarray(0.)) if return_residual else field
-        if any(bc is not None and bc.c != 0 for bc in (self.local_lower_bc, self.local_upper_bc)):
+        if any(bc is not None and bc.c != 0 for bc in (self.lower_bc, self.upper_bc)):
             raise ValueError("Screen propagation requires homogeneous boundaries")
         rows = [round(edge.x_m / self.dx_m) for edge in edges]
         if len(set(rows)) != len(rows) or not all(0 < i < self.x_n - 1 for i in rows):
@@ -1149,7 +1005,7 @@ class RationalHelmholtzPropagator:
             i = start - step if reverse else step
             y0, res, lower_field, upper_field, reflected = val
             upper_convolution = (self._convolution(self.upper_nlbc_coefs, upper_field, step)
-                                 if self.local_upper_bc is None else jnp.zeros(max(self.order), complex))
+                                 if self.upper_bc is None else jnp.zeros(max(self.order), complex))
             if self.has_lower_nlbc:
                 lower_convolution = self._convolution(self.lower_nlbc_coefs, lower_field, step)
             else:
@@ -1190,14 +1046,3 @@ class RationalHelmholtzPropagator:
         )
 
         return results, scattered
-
-
-tree_util.register_pytree_node(RationalHelmholtzPropagator,
-                               RationalHelmholtzPropagator._tree_flatten,
-                               RationalHelmholtzPropagator._tree_unflatten)
-tree_util.register_pytree_node(LinearSlopeWaveSpeedModel,
-                               LinearSlopeWaveSpeedModel._tree_flatten,
-                               LinearSlopeWaveSpeedModel._tree_unflatten)
-tree_util.register_pytree_node(StaircaseRhoModel,
-                               StaircaseRhoModel._tree_flatten,
-                               StaircaseRhoModel._tree_unflatten)

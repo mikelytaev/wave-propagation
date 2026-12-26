@@ -39,6 +39,7 @@ heterogeneity applied at every range step.
 """
 import cmath as cm
 import math as fm
+from dataclasses import dataclass
 
 import jax
 import jax.numpy as jnp
@@ -47,8 +48,8 @@ from jax import tree_util
 
 jax.config.update("jax_enable_x64", True)
 
-from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz import RegularGrid, LowerLayerModel, interpolate_columns
+from pywaveprop.helmholtz_common import HelmholtzMeshParams2D, static_field
+from pywaveprop.helmholtz import AbstractTerrainModel, AbstractWaveSpeedModel, RegularGrid, LowerLayerModel, interpolate_columns
 
 
 def impedance_alpha(k0: float, eps_complex: complex, polarization: str) -> complex:
@@ -283,8 +284,48 @@ class ConsistentFieldBoundary:
         return jnp.fft.ifft(spectral_mult * (self.recomb * vs_hat + self.p_window * uf_hat))
 
 
-class SSFHelmholtzPropagator:
+@dataclass(eq=False, repr=False)
+class _SplitStepParams:
+    beta: float = static_field()
+    dx_m: float = static_field()
+    dz_m: float = static_field()
+    x_n: int = static_field()
+    z_n: int = static_field()
+    z_n_phys: int = static_field()
+    x_grid_scale: int = static_field()
+    z_grid_scale: int = static_field()
+    freq_hz: float = static_field()
+    wave_speed: AbstractWaveSpeedModel
+    lower_terrain: AbstractTerrainModel = None
+    lower_bc: str = static_field(default='dirichlet')
+    lower_impedance_alpha: complex = static_field(default=None)
+    lower_layer: LowerLayerModel = None
+
+    def __post_init__(self):
+        self.beta = float(self.beta)
+        self.dx_m = float(self.dx_m)
+        self.dz_m = float(self.dz_m)
+        self.x_n = int(self.x_n)
+        self.z_n = int(self.z_n)
+        self.z_n_phys = int(self.z_n_phys)
+        self.x_grid_scale = int(self.x_grid_scale)
+        self.z_grid_scale = int(self.z_grid_scale)
+        if self.lower_impedance_alpha is not None:
+            self.lower_impedance_alpha = complex(self.lower_impedance_alpha)
+
+
+@tree_util.register_dataclass
+@dataclass(eq=False, repr=False)
+class SSFHelmholtzPropagator(_SplitStepParams):
     """Split-step Fourier propagator, see the module docstring."""
+
+    absorber: str = static_field(default='window')
+    abs_strength: float = static_field(default=0.0)
+    lower_eps: complex = static_field(default=None)
+    polarization: str = static_field(default='H')
+    cf_delta: float = static_field(default=0.1)
+    cf_taper_cells: int = static_field(default=None)
+    cf_split: str = static_field(default='even')
 
     @classmethod
     def create(cls, freq_hz: float, wave_speed, kz_max, k_bounds, precision, mesh_params: HelmholtzMeshParams2D,
@@ -382,45 +423,23 @@ class SSFHelmholtzPropagator:
             cf_split=cf_split,
         )
 
-    def __init__(self, beta: float, dx_m: float, dz_m: float, x_n: int, z_n: int, z_n_phys: int,
-                 x_grid_scale: int, z_grid_scale: int, freq_hz: float, wave_speed,
-                 lower_terrain=None, lower_bc: str = 'dirichlet', lower_impedance_alpha=None,
-                 lower_layer: LowerLayerModel = None, absorber: str = 'window', abs_strength: float = 0.0,
-                 lower_eps=None, polarization: str = 'H', cf_delta: float = 0.1, cf_taper_cells: int = None,
-                 cf_split: str = 'even'):
-        if absorber not in ('window', 'profile'):
-            raise ValueError(f"unknown absorber {absorber!r}; expected 'window' or 'profile'")
-        if lower_bc not in ('dirichlet', 'neumann', 'impedance', 'impedance_cf'):
-            raise ValueError(f"unknown lower_bc {lower_bc!r}; "
+    def __post_init__(self):
+        super().__post_init__()
+        if self.absorber not in ('window', 'profile'):
+            raise ValueError(f"unknown absorber {self.absorber!r}; expected 'window' or 'profile'")
+        if self.lower_bc not in ('dirichlet', 'neumann', 'impedance', 'impedance_cf'):
+            raise ValueError(f"unknown lower_bc {self.lower_bc!r}; "
                              f"expected 'dirichlet', 'neumann', 'impedance' or 'impedance_cf'")
-        if lower_bc == 'impedance' and lower_impedance_alpha is None:
+        if self.lower_bc == 'impedance' and self.lower_impedance_alpha is None:
             raise ValueError("lower_bc='impedance' requires lower_impedance_alpha")
-        if lower_bc == 'impedance_cf':
-            if lower_eps is None:
+        if self.lower_bc == 'impedance_cf':
+            if self.lower_eps is None:
                 raise ValueError("lower_bc='impedance_cf' requires lower_eps")
-            if lower_terrain is not None:
+            if self.lower_terrain is not None:
                 raise ValueError("lower_bc='impedance_cf' supports flat ground only")
-        self.beta = float(beta)
-        self.dx_m = float(dx_m)
-        self.dz_m = float(dz_m)
-        self.x_n = int(x_n)
-        self.z_n = int(z_n)
-        self.z_n_phys = int(z_n_phys)
-        self.x_grid_scale = int(x_grid_scale)
-        self.z_grid_scale = int(z_grid_scale)
-        self.freq_hz = freq_hz
-        self.wave_speed = wave_speed
-        self.lower_terrain = lower_terrain
-        self.lower_bc = lower_bc
-        self.lower_impedance_alpha = None if lower_impedance_alpha is None else complex(lower_impedance_alpha)
-        self.lower_layer = lower_layer
-        self.absorber = absorber
-        self.abs_strength = float(abs_strength)
-        self.lower_eps = None if lower_eps is None else complex(lower_eps)
-        self.polarization = polarization
-        self.cf_delta = float(cf_delta)
-        self.cf_taper_cells = cf_taper_cells
-        self.cf_split = cf_split
+        self.abs_strength = float(self.abs_strength)
+        self.lower_eps = None if self.lower_eps is None else complex(self.lower_eps)
+        self.cf_delta = float(self.cf_delta)
         self._prepare_arrays()
 
     # ------------------------------------------------------------------ setup
@@ -542,35 +561,6 @@ class SSFHelmholtzPropagator:
         inside = (self._z_indices >= lo) & (self._z_indices < lo + self.layer_idx[i])
         return het + self.layer_delta_het * inside
 
-    # ----------------------------------------------------------------- pytree
-    def _tree_flatten(self):
-        dynamic = (self.wave_speed, self.lower_terrain, self.lower_layer)
-        static = {
-            'beta': self.beta,
-            'dx_m': self.dx_m,
-            'dz_m': self.dz_m,
-            'x_n': self.x_n,
-            'z_n': self.z_n,
-            'z_n_phys': self.z_n_phys,
-            'x_grid_scale': self.x_grid_scale,
-            'z_grid_scale': self.z_grid_scale,
-            'freq_hz': self.freq_hz,
-            'lower_bc': self.lower_bc,
-            'lower_impedance_alpha': self.lower_impedance_alpha,
-            'absorber': self.absorber,
-            'abs_strength': self.abs_strength,
-            'lower_eps': self.lower_eps,
-            'polarization': self.polarization,
-            'cf_delta': self.cf_delta,
-            'cf_taper_cells': self.cf_taper_cells,
-            'cf_split': self.cf_split,
-        }
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(wave_speed=dynamic[0], lower_terrain=dynamic[1], lower_layer=dynamic[2], **static)
-
     # ------------------------------------------------------------- transforms
     def _extend_odd(self, u):
         return jnp.concatenate((u[:-1], -u[-1:0:-1]))
@@ -644,8 +634,3 @@ class SSFHelmholtzPropagator:
 
         _, results = jax.lax.fori_loop(1, self.x_n, body_fun, (u0, results))
         return results
-
-
-tree_util.register_pytree_node(SSFHelmholtzPropagator,
-                               SSFHelmholtzPropagator._tree_flatten,
-                               SSFHelmholtzPropagator._tree_unflatten)

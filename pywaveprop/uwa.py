@@ -4,10 +4,9 @@ JAX-based underwater acoustics propagation module.
 This is the primary implementation of the underwater acoustics solver
 using JAX for GPU-accelerated computation.
 """
-import cmath as cm
 import math as fm
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from typing import List
 
@@ -18,68 +17,44 @@ from jax import numpy as jnp
 
 from pywaveprop.helmholtz import AbstractWaveSpeedModel, LinearSlopeWaveSpeedModel, \
     RationalHelmholtzPropagator, RegularGrid, PiecewiseLinearTerrainModel
-from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
+from pywaveprop.helmholtz_common import HelmholtzMeshParams2D, static_field
 from pywaveprop.uwa_utils import UWAComputationalParams
 from pywaveprop.uwa_field import AcousticPressureField
 from pywaveprop.helmholtz_tf import TerrainFollowingHelmholtzPropagator, TFMedium
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 
 
+@tree_util.register_dataclass
+@dataclass(eq=False, kw_only=True)
 class UWAGaussSourceModel:
 
-    def __init__(self, *, freq_hz, depth_m, beam_width_deg, elevation_angle_deg=0, multiplier=1.0):
-        self.freq_hz = freq_hz
-        self.depth_m = depth_m
-        self.beam_width_deg = beam_width_deg
-        self.elevation_angle_deg = elevation_angle_deg
-        self.multiplier = multiplier
+    freq_hz: float = static_field()
+    depth_m: float
+    beam_width_deg: float
+    elevation_angle_deg: float = 0
+    multiplier: float = 1.0
 
     def aperture(self, k0, z):
-        elevation_angle_rad = fm.radians(self.elevation_angle_deg)
-        ww = cm.sqrt(2 * cm.log(2)) / (k0 * cm.sin(fm.radians(self.beam_width_deg) / 2))
-        return jnp.array(self.multiplier / (cm.sqrt(cm.pi) * ww) * jnp.exp(-1j * k0 * jnp.sin(elevation_angle_rad) * z)
+        elevation_angle_rad = jnp.radians(self.elevation_angle_deg)
+        ww = jnp.sqrt(2 * jnp.log(2)) / (k0 * jnp.sin(jnp.radians(self.beam_width_deg) / 2))
+        return jnp.array(self.multiplier / (jnp.sqrt(jnp.pi) * ww) * jnp.exp(-1j * k0 * jnp.sin(elevation_angle_rad) * z)
                          * jnp.exp(-((z - self.depth_m) / ww) ** 2), dtype=complex)
 
     def max_angle_deg(self):
         return self.beam_width_deg + abs(self.elevation_angle_deg)
 
-    def _tree_flatten(self):
-        dynamic = (self.depth_m, self.beam_width_deg, self.elevation_angle_deg, self.multiplier)
-        static = {
-            'freq_hz': self.freq_hz
-        }
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(depth_m=dynamic[0], beam_width_deg=dynamic[1], elevation_angle_deg=dynamic[2], multiplier=dynamic[3], **static)
-
-
+@tree_util.register_dataclass
 @dataclass
 class UnderwaterLayerModel:
-    height_m: float
-    sound_speed_profile_m_s: AbstractWaveSpeedModel = LinearSlopeWaveSpeedModel(c0=1500, slope_degrees=0)
+    height_m: float = static_field()
+    sound_speed_profile_m_s: AbstractWaveSpeedModel = field(
+        default_factory=lambda: LinearSlopeWaveSpeedModel(c0=1500, slope_degrees=0))
     density: float = 1.0
     attenuation_dm_lambda: float = 0.0
 
-    def _tree_flatten(self):
-        dynamic = (self.sound_speed_profile_m_s, self.density, self.attenuation_dm_lambda)
-        static = {
-            'height_m': self.height_m,
-        }
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        unf = cls(sound_speed_profile_m_s=dynamic[0], density=dynamic[1], attenuation_dm_lambda=dynamic[2], **static)
-        return unf
-
-
-tree_util.register_pytree_node(UnderwaterLayerModel,
-                               UnderwaterLayerModel._tree_flatten,
-                               UnderwaterLayerModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
 @dataclass
 class UnderwaterEnvironmentModel:
     layers: List[UnderwaterLayerModel] = None
@@ -134,26 +109,12 @@ class UnderwaterEnvironmentModel:
     def max_depth_m(self):
         return sum([layer.height_m for layer in self.layers[:-1]])
 
-    def _tree_flatten(self):
-        dynamic = (self.layers, self.bathymetry)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        unf = cls(layers=dynamic[0], bathymetry=dynamic[1])
-        return unf
-
-
-tree_util.register_pytree_node(UnderwaterEnvironmentModel,
-                               UnderwaterEnvironmentModel._tree_flatten,
-                               UnderwaterEnvironmentModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class ProxyWaveSpeedModel(AbstractWaveSpeedModel):
 
-    def __init__(self, uwem: UnderwaterEnvironmentModel):
-        self.uwem = uwem
+    uwem: UnderwaterEnvironmentModel
 
     def __call__(self, z):
         return self.uwem.ssp(z)
@@ -169,26 +130,12 @@ class ProxyWaveSpeedModel(AbstractWaveSpeedModel):
         z = grid.array_grid(0, grid.n)
         return jax.vmap(lambda x: self.uwem.profile_at(x, z))(self.ranges)
 
-    def _tree_flatten(self):
-        dynamic = (self.uwem,)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        unf = cls(uwem=dynamic[0], **static)
-        return unf
-
-
-tree_util.register_pytree_node(ProxyWaveSpeedModel,
-                               ProxyWaveSpeedModel._tree_flatten,
-                               ProxyWaveSpeedModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class ProxyRhoModel(AbstractWaveSpeedModel):
 
-    def __init__(self, uwem: UnderwaterEnvironmentModel):
-        self.uwem = uwem
+    uwem: UnderwaterEnvironmentModel
 
     def __call__(self, z):
         return self.uwem.rho(z)
@@ -203,21 +150,6 @@ class ProxyRhoModel(AbstractWaveSpeedModel):
     def columns_on_regular_grid(self, grid):
         z = grid.array_grid(0, grid.n)
         return jax.vmap(lambda x: self.uwem.profile_at(x, z, density=True))(self.ranges)
-
-    def _tree_flatten(self):
-        dynamic = (self.uwem,)
-        static = {}
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        unf = cls(uwem=dynamic[0], **static)
-        return unf
-
-
-tree_util.register_pytree_node(ProxyRhoModel,
-                               ProxyRhoModel._tree_flatten,
-                               ProxyRhoModel._tree_unflatten)
 
 
 def minmax_k(src: UWAGaussSourceModel, env: UnderwaterEnvironmentModel):
@@ -398,10 +330,3 @@ def uwa_forward_task(src: UWAGaussSourceModel, env: UnderwaterEnvironmentModel, 
     f = model.compute(init)
     return AcousticPressureField(freq_hz=src.freq_hz, x_grid=model.x_output_grid(), z_grid=model.z_output_grid(),
                                  field=f)
-
-
-tree_util.register_pytree_node(UWAGaussSourceModel,
-                               UWAGaussSourceModel._tree_flatten,
-                               UWAGaussSourceModel._tree_unflatten)
-
-

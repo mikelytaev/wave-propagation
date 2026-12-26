@@ -46,6 +46,29 @@ for repeated apertures. Differentiate a real scalar objective through
 `model.compute` with `jax.grad`. Use fixed grid shapes to reuse JIT
 compilations and call `block_until_ready()` before timing a result.
 
+### JAX dataclasses
+
+The propagators and Gaussian sources are registered JAX PyTrees. Pass them
+as arguments to a compiled function. For example, with a radio source and
+a compatible Cartesian propagator, vary the launch height using
+`dataclasses.replace`.
+
+```python
+from dataclasses import replace
+import jax
+
+@jax.jit
+def propagate(model, source):
+    return model.compute(source.aperture(model.z_computational_grid()))
+
+field = propagate(model, replace(source, height_m=30.0))
+```
+
+Source height, beam width and elevation are dynamic leaves. Frequency,
+polarization and grid dimensions are static and changing them can trigger
+recompilation. Rebuild the propagator when the physical setup changes so
+its precomputed coefficients match the new setup.
+
 ## Sources and ensembles
 
 For a single band-limited point element, use

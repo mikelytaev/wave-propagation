@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 
 from pywaveprop.helmholtz import RegularGrid, AbstractWaveSpeedModel, RationalHelmholtzPropagator, \
     AbstractTerrainModel, PiecewiseLinearTerrainModel, LowerLayerModel, KnifeEdge
-from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
+from pywaveprop.helmholtz_common import HelmholtzMeshParams2D, static_field
 from pywaveprop.helmholtz_ssf import SSFHelmholtzPropagator, impedance_alpha
 from pywaveprop.helmholtz_rassf import RankAdaptiveSSFPropagator
 from pywaveprop.helmholtz_ssw import SSWHelmholtzPropagator
@@ -68,15 +68,16 @@ class RWPComputationalParams:
             raise ValueError("only one z output grid parameter (z_output_points or dz_m) should be specified!")
 
 
+@tree_util.register_dataclass
+@dataclass(eq=False, kw_only=True)
 class RWPGaussSourceModel:
 
-    def __init__(self, *, freq_hz, height_m, beam_width_deg, elevation_angle_deg=0, polarization='H', multiplier=1.0):
-        self.freq_hz = freq_hz
-        self.height_m = height_m
-        self.beam_width_deg = beam_width_deg
-        self.elevation_angle_deg = elevation_angle_deg
-        self.polarization = polarization
-        self.multiplier = multiplier
+    freq_hz: float = static_field()
+    height_m: float
+    beam_width_deg: float
+    elevation_angle_deg: float = 0
+    polarization: str = static_field(default='H')
+    multiplier: float = 1.0
 
     def aperture(self, z):
         k0 = 2 * jnp.pi * self.freq_hz / 3E8
@@ -97,23 +98,6 @@ class RWPGaussSourceModel:
 
     def max_angle_deg(self):
         return self.beam_width_deg + abs(self.elevation_angle_deg)
-
-    def _tree_flatten(self):
-        dynamic = (self.height_m, self.beam_width_deg, self.elevation_angle_deg, self.multiplier)
-        static = {
-            'freq_hz': self.freq_hz,
-            'polarization': self.polarization,
-        }
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(height_m=dynamic[0], beam_width_deg=dynamic[1], elevation_angle_deg=dynamic[2], multiplier=dynamic[3], **static)
-
-
-tree_util.register_pytree_node(RWPGaussSourceModel,
-                               RWPGaussSourceModel._tree_flatten,
-                               RWPGaussSourceModel._tree_unflatten)
 
 
 @dataclass
@@ -172,6 +156,7 @@ class AbstractNProfileModel:
         return MultNProfileModel(self, other)
 
 
+@tree_util.register_dataclass
 @dataclass
 class SumNProfileModel(AbstractNProfileModel):
     left: AbstractNProfileModel
@@ -183,20 +168,8 @@ class SumNProfileModel(AbstractNProfileModel):
     def max_height_m(self):
         return max(self.left.max_height_m(), self.right.max_height_m())
 
-    def _tree_flatten(self):
-        dynamic = (self.left, self.right)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(left=dynamic[0], right=dynamic[1])
-
-tree_util.register_pytree_node(SumNProfileModel,
-                               SumNProfileModel._tree_flatten,
-                               SumNProfileModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
 @dataclass
 class MultNProfileModel(AbstractNProfileModel):
     profile: AbstractNProfileModel
@@ -208,20 +181,8 @@ class MultNProfileModel(AbstractNProfileModel):
     def max_height_m(self):
         return self.profile.max_height_m()
 
-    def _tree_flatten(self):
-        dynamic = (self.profile, self.scalar)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(profile=dynamic[0], scalar=dynamic[1])
-
-tree_util.register_pytree_node(MultNProfileModel,
-                               MultNProfileModel._tree_flatten,
-                               MultNProfileModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
 @dataclass
 class EmptyNProfileModel(AbstractNProfileModel):
 
@@ -231,24 +192,12 @@ class EmptyNProfileModel(AbstractNProfileModel):
     def max_height_m(self):
         return 0.0
 
-    def _tree_flatten(self):
-        dynamic = ()
-        static = {}
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls()
-
-tree_util.register_pytree_node(EmptyNProfileModel,
-                               EmptyNProfileModel._tree_flatten,
-                               EmptyNProfileModel._tree_unflatten)
-
 
 def evaporation_duct(height, z_grid_m, m_0=320, z_0=1.5e-4):
     return m_0 + 0.125*(z_grid_m - height*jnp.log(1 + z_grid_m / z_0))
 
 
+@tree_util.register_dataclass
 @dataclass
 class EvaporationDuctModel(AbstractNProfileModel):
     height_m: float
@@ -261,25 +210,13 @@ class EvaporationDuctModel(AbstractNProfileModel):
     def max_height_m(self):
         return self.truncate_height_m
 
-    def _tree_flatten(self):
-        dynamic = (self.height_m, self.truncate_height_m)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(height_m=dynamic[0], truncate_height_m=dynamic[1])
-
-tree_util.register_pytree_node(EvaporationDuctModel,
-                               EvaporationDuctModel._tree_flatten,
-                               EvaporationDuctModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class PiecewiseLinearNProfileModel(AbstractNProfileModel):
 
-    def __init__(self, z_grid_m: jax.Array, N_vals: jax.Array):
-        self.z_grid_m = z_grid_m
-        self.N_vals = N_vals
+    z_grid_m: jax.Array
+    N_vals: jax.Array
 
     @staticmethod
     def create_from_M_profile(z_grid_m: jax.Array, M_vals: jax.Array):
@@ -294,20 +231,9 @@ class PiecewiseLinearNProfileModel(AbstractNProfileModel):
     def max_height_m(self):
         return max(self.z_grid_m) + 1
 
-    def _tree_flatten(self):
-        dynamic = (self.z_grid_m, self.N_vals)
-        static = {}
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(z_grid_m=dynamic[0], N_vals=dynamic[1])
-
-tree_util.register_pytree_node(PiecewiseLinearNProfileModel,
-                               PiecewiseLinearNProfileModel._tree_flatten,
-                               PiecewiseLinearNProfileModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class RangeDependentNProfileModel(AbstractNProfileModel):
     """N(x, z) given on a set of ranges: piecewise-linear in z, linear in x.
 
@@ -317,10 +243,14 @@ class RangeDependentNProfileModel(AbstractNProfileModel):
     support a range-dependent medium call :meth:`columns`.
     """
 
-    def __init__(self, x_grid_m: jax.Array, z_grid_m: jax.Array, N_vals: jax.Array):
-        self.x_grid_m = jnp.asarray(x_grid_m)
-        self.z_grid_m = jnp.asarray(z_grid_m)
-        self.N_vals = jnp.asarray(N_vals)
+    x_grid_m: jax.Array
+    z_grid_m: jax.Array
+    N_vals: jax.Array
+
+    def __post_init__(self):
+        self.x_grid_m = jnp.asarray(self.x_grid_m)
+        self.z_grid_m = jnp.asarray(self.z_grid_m)
+        self.N_vals = jnp.asarray(self.N_vals)
         if self.x_grid_m.size == 0 or self.z_grid_m.size < 2:
             raise ValueError("Supply at least one range and two heights")
         if self.N_vals.shape != (len(self.x_grid_m), len(self.z_grid_m)):
@@ -347,19 +277,8 @@ class RangeDependentNProfileModel(AbstractNProfileModel):
     def max_height_m(self):
         return max(self.z_grid_m) + 1
 
-    def _tree_flatten(self):
-        return (self.x_grid_m, self.z_grid_m, self.N_vals), {}
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(x_grid_m=dynamic[0], z_grid_m=dynamic[1], N_vals=dynamic[2])
-
-
-tree_util.register_pytree_node(RangeDependentNProfileModel,
-                               RangeDependentNProfileModel._tree_flatten,
-                               RangeDependentNProfileModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
 @dataclass
 class GroundMaterial:
     """Simple frequency-independent ground material described by relative
@@ -406,6 +325,7 @@ def _arnoldi_eval(hess, z):
     return w
 
 
+@tree_util.register_dataclass
 @dataclass
 class RoughSeaSurface:
     """Rough sea surface for the lower nonlocal BC of the rational (Pade)
@@ -481,16 +401,16 @@ class RoughSeaSurface:
     wind at X band), they see the transition of the blend, and the far field
     depends on its shape (a warning is issued).
     """
-    rms_height_m: float
-    model: str = 'miller_brown'
-    method: str = 'fit'
-    grazing_angle_deg: object = None
-    reference_height_m: float = None
-    fit_degree: int = 40
-    fit_tol: float = 5e-3
-    fit_margin: float = 1.2
-    fit_max_log: float = 15.0
-    fit_harmonics: int = 6
+    rms_height_m: float = static_field()
+    model: str = static_field(default='miller_brown')
+    method: str = static_field(default='fit')
+    grazing_angle_deg: object = static_field(default=None)
+    reference_height_m: float = static_field(default=None)
+    fit_degree: int = static_field(default=40)
+    fit_tol: float = static_field(default=0.005)
+    fit_margin: float = static_field(default=1.2)
+    fit_max_log: float = static_field(default=15.0)
+    fit_harmonics: int = static_field(default=6)
 
     def __post_init__(self):
         if self.model not in ('miller_brown', 'ament'):
@@ -756,6 +676,7 @@ class RoughSeaSurface:
         return func
 
 
+@tree_util.register_dataclass
 @dataclass
 class VegetationLayerModel:
     """Vegetation (forest canopy) modelled as a lossy dielectric slab of
@@ -770,19 +691,8 @@ class VegetationLayerModel:
         k0 = 2 * fm.pi * freq_hz / 3E8
         return complex(k0 ** 2 * (self.material.complex_permittivity(freq_hz) - 1.0))
 
-    def _tree_flatten(self):
-        return (self.thickness,), {'material': self.material}
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        return cls(thickness=dynamic[0], **static)
-
-
-tree_util.register_pytree_node(VegetationLayerModel,
-                               VegetationLayerModel._tree_flatten,
-                               VegetationLayerModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
 @dataclass
 class TroposphereModel:
     N_profile: AbstractNProfileModel = field(default_factory=EmptyNProfileModel)
@@ -792,7 +702,10 @@ class TroposphereModel:
     ground_material: GroundMaterial = None
     vegetation: VegetationLayerModel = None
     sea_roughness: RoughSeaSurface = None
-    knife_edges: tuple[KnifeEdge, ...] = ()
+    knife_edges: tuple[KnifeEdge, ...] = static_field(default=())
+
+    def __post_init__(self):
+        self.knife_edges = tuple(self.knife_edges)
 
     def M_profile(self, z):
         return self.N_profile(z) + self.M0 + self.slope*z
@@ -807,30 +720,12 @@ class TroposphereModel:
     def max_height_m(self):
         return self.N_profile.max_height_m()
 
-    def _tree_flatten(self):
-        dynamic = (self.N_profile, self.M0, self.slope, self.terrain, self.vegetation)
-        static = {
-            'ground_material': self.ground_material,
-            'sea_roughness': self.sea_roughness, 'knife_edges': tuple(self.knife_edges),
-        }
-        return dynamic, static
 
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        unf = cls(N_profile=dynamic[0], M0=dynamic[1], slope=dynamic[2],
-                  terrain=dynamic[3], vegetation=dynamic[4], **static)
-        return unf
-
-
-tree_util.register_pytree_node(TroposphereModel,
-                               TroposphereModel._tree_flatten,
-                               TroposphereModel._tree_unflatten)
-
-
+@tree_util.register_dataclass
+@dataclass(eq=False)
 class ProxyWaveSpeedModel(AbstractWaveSpeedModel):
 
-    def __init__(self, tm: TroposphereModel):
-        self.tm = tm
+    tm: TroposphereModel
 
     def __call__(self, z):
         return self.tm.wave_speed_profile(z)
@@ -848,21 +743,6 @@ class ProxyWaveSpeedModel(AbstractWaveSpeedModel):
             raise AttributeError('the N profile is not range-dependent')
         z = z_grid.array_grid(0, 100000000)
         return 3E8 / (1 + self.tm.M_profile_columns(z) * 1E-6)
-
-    def _tree_flatten(self):
-        dynamic = (self.tm,)
-        static = {}
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        unf = cls(tm=dynamic[0])
-        return unf
-
-
-tree_util.register_pytree_node(ProxyWaveSpeedModel,
-                               ProxyWaveSpeedModel._tree_flatten,
-                               ProxyWaveSpeedModel._tree_unflatten)
 
 
 def minmax_k(src: RWPGaussSourceModel, env: TroposphereModel, max_height_m: float = None):
@@ -1108,7 +988,7 @@ def _create_rough_sea_rwp_model(src: RWPGaussSourceModel, env: TroposphereModel,
         z_grid_scale=probe.z_grid_scale,
         freq_hz=src.freq_hz,
         wave_speed=ProxyWaveSpeedModel(env),
-        coefs=probe.coefs_t,
+        coefs=probe.coefs,
         # with the BC at the mean level the grid and profile are the probe's,
         # so is the upper NLBC; a lift shifts the profile and needs a new one
         upper_nlbc_coefs=probe.upper_nlbc_coefs if z0 == 0.0 else None,

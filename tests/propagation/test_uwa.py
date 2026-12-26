@@ -96,7 +96,8 @@ class TestUWAGaussSourceModel(unittest.TestCase):
         src2 = treedef.unflatten(leaves)
         k0 = 2 * fm.pi * 500.0 / 1500.0
         z = jnp.linspace(0, 200, 50)
-        np.testing.assert_allclose(src.aperture(k0, z), src2.aperture(k0, z))
+        compiled = jax.jit(UWAGaussSourceModel.aperture)(src2, k0, z)
+        np.testing.assert_allclose(src.aperture(k0, z), compiled, atol=1e-14)
 
 
 class TestUnderwaterLayerModel(unittest.TestCase):

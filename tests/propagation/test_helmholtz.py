@@ -139,6 +139,14 @@ class TestWaveSpeedModels(unittest.TestCase):
         expected = mean + jnp.array([2.0, 1.0, -1.0])
         np.testing.assert_allclose(result, expected, atol=1e-5)
 
+    def test_eof_gradient_through_dataclass(self):
+        z = jnp.array([0., 50., 100.])
+        model = EOFWaveSpeedModel(z, jnp.full(3, 1500.), jnp.array([[1.], [0.5], [-0.5]]), jnp.array([2.]))
+        gradient = jax.jit(jax.grad(lambda m: m(25.)))(model)
+        np.testing.assert_allclose(gradient.coefs, [0.75])
+        np.testing.assert_allclose(gradient.eof_modes, [[1.], [1.], [0.]])
+        np.testing.assert_allclose(gradient.mean_profile, [0.5, 0.5, 0.])
+
     def test_sum_wave_speed_model(self):
         m1 = ConstWaveSpeedModel(c0=1500.0)
         m2 = ConstWaveSpeedModel(c0=10.0)

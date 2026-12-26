@@ -1,4 +1,9 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+
+def static_field(**kwargs):
+    """Declare hashable configuration that JAX uses as PyTree metadata."""
+    return field(metadata={"static": True}, **kwargs)
 
 
 @dataclass

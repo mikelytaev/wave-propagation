@@ -157,7 +157,10 @@ class TestRWPGaussSourceModel(unittest.TestCase):
             elevation_angle_deg=2.0,
             multiplier=0.5,
         )
-        leaves, treedef = jax.tree_util.tree_flatten(src)
+        paths, treedef = jax.tree_util.tree_flatten_with_path(src)
+        self.assertEqual([path[0].name for path, _ in paths],
+                         ['height_m', 'beam_width_deg', 'elevation_angle_deg', 'multiplier'])
+        leaves = [value for _, value in paths]
         src2 = treedef.unflatten(leaves)
         z = jnp.linspace(0, 200, 50)
         np.testing.assert_allclose(src.aperture(z), src2.aperture(z))
@@ -324,6 +327,16 @@ class TestTroposphereModel(unittest.TestCase):
         env2 = treedef.unflatten(leaves)
         z = jnp.linspace(0, 100, 20)
         np.testing.assert_allclose(env.M_profile(z), env2.M_profile(z), atol=1e-10)
+
+    def test_jit_range_dependent_ground(self):
+        @jax.jit
+        def permittivity(env):
+            return env.ground_material.complex_permittivity(3e8)
+
+        for eps in ([3., 4.], [5., 6.]):
+            material = GroundMaterial(eps=jnp.array(eps), sigma=jnp.array([0., 0.1]))
+            env = TroposphereModel(ground_material=material, sea_roughness=RoughSeaSurface(0.1))
+            np.testing.assert_allclose(permittivity(env), np.array(eps) + [0j, 6j])
 
     def test_flat_troposphere(self):
         env = TroposphereModel(slope=0)

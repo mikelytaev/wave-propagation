@@ -63,6 +63,7 @@ range loop is a jitted ``jax.lax.fori_loop``.
 """
 import cmath as cm
 import math as fm
+from dataclasses import dataclass, field
 
 import jax
 import jax.numpy as jnp
@@ -71,9 +72,9 @@ from jax import tree_util
 
 jax.config.update("jax_enable_x64", True)
 
-from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
+from pywaveprop.helmholtz_common import HelmholtzMeshParams2D, static_field
 from pywaveprop.helmholtz import RegularGrid, LowerLayerModel
-from pywaveprop.helmholtz_ssf import DMFTBoundary
+from pywaveprop.helmholtz_ssf import DMFTBoundary, _SplitStepParams
 
 
 # ------------------------------------------------------------------------- ACA
@@ -276,8 +277,29 @@ def exact_one_way_stratified(model, initial, x_out):
 
 
 # ------------------------------------------------------------------ propagator
-class RankAdaptiveSSFPropagator:
+@tree_util.register_dataclass
+@dataclass(eq=False, repr=False)
+class RankAdaptiveSSFPropagator(_SplitStepParams):
     """Rank-adaptive split-step Fourier propagator, see the module docstring."""
+
+    composition: str = static_field(default='symmetric')
+    absorber: str = static_field(default='profile')
+    abs_strength: float = static_field(default=0.0)
+    symbol_tol: float = static_field(default=0.0001)
+    max_rank: int = static_field(default=128)
+    symbol_p_max: float = static_field(default=None)
+
+    # Prepared on the host once. JAX supplies these arrays during reconstruction.
+    het: jax.Array = field(default=None, kw_only=True)
+    _abs_window: jax.Array = field(default=None, kw_only=True)
+    lower_terrain_idx: jax.Array = field(default=None, kw_only=True)
+    layer_idx: jax.Array = field(default=None, kw_only=True)
+    layer_delta_het: jax.Array = field(default=None, kw_only=True)
+    profile_id: jax.Array = field(default=None, kw_only=True)
+    _u_all: jax.Array = field(default=None, kw_only=True)
+    _v_all: jax.Array = field(default=None, kw_only=True)
+    _v_sw_all: jax.Array = field(default=None, kw_only=True)
+    ranks: tuple[int, ...] = static_field(default=(), kw_only=True)
 
     @classmethod
     def create(cls, freq_hz: float, wave_speed, kz_max, k_bounds, precision, mesh_params: HelmholtzMeshParams2D,
@@ -371,55 +393,34 @@ class RankAdaptiveSSFPropagator:
             symbol_p_max=spectral_margin * kz_max if symbol_band else None,
         )
 
-    def __init__(self, beta: float, dx_m: float, dz_m: float, x_n: int, z_n: int, z_n_phys: int,
-                 x_grid_scale: int, z_grid_scale: int, freq_hz: float, wave_speed,
-                 lower_terrain=None, lower_bc: str = 'dirichlet', lower_impedance_alpha=None,
-                 lower_layer: LowerLayerModel = None, composition: str = 'symmetric',
-                 absorber: str = 'profile', abs_strength: float = 0.0, symbol_tol: float = 1e-4,
-                 max_rank: int = 128, symbol_p_max: float = None):
-        if lower_bc not in ('dirichlet', 'neumann', 'impedance'):
-            raise ValueError(f"unknown lower_bc {lower_bc!r}; expected 'dirichlet', 'neumann' or 'impedance'")
-        if lower_bc == 'impedance' and lower_impedance_alpha is None:
+    def __post_init__(self):
+        super().__post_init__()
+        if self.lower_bc not in ('dirichlet', 'neumann', 'impedance'):
+            raise ValueError(f"unknown lower_bc {self.lower_bc!r}; expected 'dirichlet', 'neumann' or 'impedance'")
+        if self.lower_bc == 'impedance' and self.lower_impedance_alpha is None:
             raise ValueError("lower_bc='impedance' requires lower_impedance_alpha")
-        if composition not in ('symmetric', 'one_sided'):
-            raise ValueError(f"unknown composition {composition!r}; expected 'symmetric' or 'one_sided'")
-        if absorber not in ('profile', 'window'):
-            raise ValueError(f"unknown absorber {absorber!r}; expected 'profile' or 'window'")
-        self.beta = float(beta)
-        self.dx_m = float(dx_m)
-        self.dz_m = float(dz_m)
-        self.x_n = int(x_n)
-        self.z_n = int(z_n)
-        self.z_n_phys = int(z_n_phys)
-        self.x_grid_scale = int(x_grid_scale)
-        self.z_grid_scale = int(z_grid_scale)
-        self.freq_hz = freq_hz
-        self.wave_speed = wave_speed
-        self.lower_terrain = lower_terrain
-        self.lower_bc = lower_bc
-        self.lower_impedance_alpha = None if lower_impedance_alpha is None else complex(lower_impedance_alpha)
-        self.lower_layer = lower_layer
-        self.composition = composition
-        self.absorber = absorber
-        self.abs_strength = float(abs_strength)
-        self.symbol_tol = float(symbol_tol)
-        self.max_rank = int(max_rank)
-        self.symbol_p_max = None if symbol_p_max is None else float(symbol_p_max)
-        self._prepare_arrays()
+        if self.composition not in ('symmetric', 'one_sided'):
+            raise ValueError(f"unknown composition {self.composition!r}; expected 'symmetric' or 'one_sided'")
+        if self.absorber not in ('profile', 'window'):
+            raise ValueError(f"unknown absorber {self.absorber!r}; expected 'profile' or 'window'")
+        self.abs_strength = float(self.abs_strength)
+        self.symbol_tol = float(self.symbol_tol)
+        self.max_rank = int(self.max_rank)
+        self.symbol_p_max = None if self.symbol_p_max is None else float(self.symbol_p_max)
+        self._n_ext = 2 * (self.z_n - 1)
+        self._z_indices = jnp.arange(self.z_n)
+        self.aca_info = []
+        if self.lower_bc == 'impedance':
+            self._dmft = DMFTBoundary(self.lower_impedance_alpha, self.dz_m, self.z_n, self.beta, self.dx_m)
+            self._r = self._dmft.r
+        if self._u_all is None:
+            self._prepare_arrays()
+        self.rank_max = max(self.ranks)
 
     # ------------------------------------------------------------------ setup
-    def _static(self):
-        return {
-            'beta': self.beta, 'dx_m': self.dx_m, 'dz_m': self.dz_m, 'x_n': self.x_n, 'z_n': self.z_n,
-            'z_n_phys': self.z_n_phys, 'x_grid_scale': self.x_grid_scale, 'z_grid_scale': self.z_grid_scale,
-            'freq_hz': self.freq_hz, 'lower_bc': self.lower_bc, 'lower_impedance_alpha': self.lower_impedance_alpha,
-            'composition': self.composition, 'absorber': self.absorber, 'abs_strength': self.abs_strength,
-            'symbol_tol': self.symbol_tol, 'max_rank': self.max_rank, 'symbol_p_max': self.symbol_p_max,
-        }
 
     def _prepare_arrays(self):
         n = self.z_n - 1
-        self._n_ext = 2 * n
         z_grid = RegularGrid(start=0, dx=self.dz_m, n=self.z_n)
         k_arr = np.asarray(2 * jnp.pi * self.freq_hz / self.wave_speed.on_regular_grid(z_grid))
         het = np.asarray(k_arr ** 2 / self.beta ** 2 - 1.0, dtype=complex)
@@ -442,7 +443,6 @@ class RankAdaptiveSSFPropagator:
 
         # terrain / slab geometry stored as O(x_n) index arrays (see helmholtz)
         x_grid = RegularGrid(start=0, dx=self.dx_m, n=self.x_n)
-        self._z_indices = jnp.arange(self.z_n)
         if self.lower_terrain is not None:
             terrain_idx = np.asarray(jnp.round(
                 self.lower_terrain.on_regular_grid(x_grid) / self.dz_m).astype(jnp.int64))
@@ -464,8 +464,6 @@ class RankAdaptiveSSFPropagator:
         p = np.pi * m / (n * self.dz_m)
         p2 = p.astype(complex) ** 2
         if self.lower_bc == 'impedance':
-            self._dmft = DMFTBoundary(self.lower_impedance_alpha, self.dz_m, self.z_n, self.beta, self.dx_m)
-            self._r = self._dmft.r
             alpha_d = [-cm.log(self._r) / self.dz_m, -cm.log(-1.0 / self._r) / self.dz_m]
             p2 = np.concatenate((p2, [-alpha_d[0] ** 2, -alpha_d[1] ** 2]))
         self._p2 = p2
@@ -494,8 +492,7 @@ class RankAdaptiveSSFPropagator:
         rest_idx = np.flatnonzero(~in_band)
         s_rest = np.exp(1j * half * self.dx_m * (_kx_branch(self.beta ** 2 - p2[rest_idx]) - self.beta))
         factors = []
-        self.ranks = []
-        self.aca_info = []
+        ranks = []
         j_idx = np.arange(self.z_n)
         for lo, thick in uniq:
             prof = het.copy()
@@ -514,10 +511,10 @@ class RankAdaptiveSSFPropagator:
                 v_fac[-1, rest_idx] = s_rest
                 u_fac, v_fac = _recompress(u_fac, v_fac, self.symbol_tol)
             factors.append((u_fac, v_fac))
-            self.ranks.append(int(u_fac.shape[1]))
+            ranks.append(int(u_fac.shape[1]))
             self.aca_info.append(info)
-        self.rank_max = max(self.ranks)
-        r_max = self.rank_max
+        self.ranks = tuple(ranks)
+        r_max = max(self.ranks)
         n_prof = len(factors)
         u_all = np.zeros((n_prof, r_max, self.z_n), dtype=complex)
         if self.lower_bc == 'impedance':
@@ -567,33 +564,6 @@ class RankAdaptiveSSFPropagator:
     def terrain_mask_row(self, i):
         """Field mask (1 in the medium, 0 inside the terrain) at range step ``i``."""
         return jnp.where(self._z_indices >= self.lower_terrain_idx[i], 1.0 + 0.0j, 0.0 + 0.0j)
-
-    # ----------------------------------------------------------------- pytree
-    def _tree_flatten(self):
-        dynamic = (self.wave_speed, self.lower_terrain, self.lower_layer,
-                   self.het, self._abs_window, self.lower_terrain_idx, self.layer_idx, self.layer_delta_het,
-                   self.profile_id, self._u_all, self._v_all, self._v_sw_all)
-        static = dict(self._static(), ranks=tuple(self.ranks), rank_max=self.rank_max)
-        return dynamic, static
-
-    @classmethod
-    def _tree_unflatten(cls, static, dynamic):
-        obj = cls.__new__(cls)
-        static = dict(static)
-        obj.ranks = list(static.pop('ranks'))
-        obj.rank_max = static.pop('rank_max')
-        for key, val in static.items():
-            setattr(obj, key, val)
-        (obj.wave_speed, obj.lower_terrain, obj.lower_layer,
-         obj.het, obj._abs_window, obj.lower_terrain_idx, obj.layer_idx, obj.layer_delta_het,
-         obj.profile_id, obj._u_all, obj._v_all, obj._v_sw_all) = dynamic
-        obj._n_ext = 2 * (obj.z_n - 1)
-        obj._z_indices = jnp.arange(obj.z_n)
-        obj.aca_info = []
-        if obj.lower_bc == 'impedance':
-            obj._dmft = DMFTBoundary(obj.lower_impedance_alpha, obj.dz_m, obj.z_n, obj.beta, obj.dx_m)
-            obj._r = obj._dmft.r
-        return obj
 
     # ------------------------------------------------------------- transforms
     def _extend(self, u):
@@ -666,8 +636,3 @@ class RankAdaptiveSSFPropagator:
 
         _, results = jax.lax.fori_loop(1, self.x_n, body_fun, (u0, results))
         return results
-
-
-tree_util.register_pytree_node(RankAdaptiveSSFPropagator,
-                               RankAdaptiveSSFPropagator._tree_flatten,
-                               RankAdaptiveSSFPropagator._tree_unflatten)
