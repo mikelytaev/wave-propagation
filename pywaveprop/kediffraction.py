@@ -9,7 +9,8 @@ from ._thin_scattering import Plate, SpectralIntegrationMethod, ThinScattering, 
 
 
 class KnifeEdgeDiffractionCalculator:
-    """Solve for the full field independently of the JAX range march.
+    """Solving for the 2D Multiple Knife-Edge Diffraction problem using
+    one dimensional system of integral equations.
 
     Use a homogeneous ``TroposphereModel(M0=0., slope=0.)`` with a flat,
     perfectly conducting surface. Screens start at ground level and require
@@ -20,6 +21,11 @@ class KnifeEdgeDiffractionCalculator:
     ``max_propagation_angle`` in degrees. The dense system has
     ``(p_grid_size + 1) * len(env.knife_edges)`` unknowns. Check convergence
     by increasing the grid size at a fixed cutoff.
+
+    For the integral-equation formulation, see
+    `S. A. Vavilov and M. S. Lytaev, “Modeling Equation for Multiple
+    Knife-Edge Diffraction,” IEEE Transactions on Antennas and Propagation (2020)
+    <https://ieeexplore.ieee.org/abstract/document/8930622/>`_.
     """
 
     def __init__(self, src, env, max_range_m, min_range_m=0, dx_m=1, max_propagation_angle=90,

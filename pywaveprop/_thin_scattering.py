@@ -96,6 +96,13 @@ class ThinScatteringDebugData:
 
 
 class ThinScattering:
+    """
+    Electromagnetic scattering by thin dielectric objects.
+
+    See `S. A. Vavilov and M. S. Lytaev, “Electromagnetic waves scattering
+    on an array composed of thin dielectric objects,” Journal of Mathematical
+    Sciences 243(5), 689–697 (2019) <https://doi.org/10.1007/s10958-019-04570-w>`_.
+    """
 
     def __init__(self, wavelength, bodies, params: ThinScatteringComputationalParams,
                  fur_q_func: Union[types.FunctionType, List[types.FunctionType]], save_debug=False):
