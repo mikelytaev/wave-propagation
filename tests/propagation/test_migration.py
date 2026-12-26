@@ -4,11 +4,11 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from pywaveprop.helmholtz_jax import RangeDependentProfile, RobinBC
-from pywaveprop.rwp_jax import RangeDependentNProfileModel, TroposphereModel, ProxyWaveSpeedModel
-from pywaveprop.uwa_jax import (UnderwaterEnvironmentModel, UnderwaterLayerModel,
+from pywaveprop.helmholtz import RangeDependentProfile, RobinBC
+from pywaveprop.rwp import RangeDependentNProfileModel, TroposphereModel, ProxyWaveSpeedModel
+from pywaveprop.uwa import (UnderwaterEnvironmentModel, UnderwaterLayerModel,
                                 ProxyWaveSpeedModel as AcousticSpeed, ProxyRhoModel)
-from tests.pywaveprop_jax.pe_test_utils import aperture, model
+from tests.propagation.pe_test_utils import aperture, model
 
 
 def test_range_columns():
@@ -41,7 +41,7 @@ def test_robin_grid_and_gradient():
 
 
 def test_second_order_array():
-    from pywaveprop.rwp_jax import RWPVerticalArray
+    from pywaveprop.rwp import RWPVerticalArray
     prop = model(z_order=2)
     src = RWPVerticalArray(3e8, (2., 4.), (1., 1j), 20.)
     u = src.aperture(prop.z_computational_grid())
@@ -50,7 +50,7 @@ def test_second_order_array():
 
 
 def test_vertical_pec():
-    from pywaveprop.rwp_jax import RWPComputationalParams, RWPGaussSourceModel, create_rwp_model
+    from pywaveprop.rwp import RWPComputationalParams, RWPGaussSourceModel, create_rwp_model
     src = RWPGaussSourceModel(freq_hz=300e6, height_m=10., beam_width_deg=10., polarization="V")
     params = RWPComputationalParams(max_range_m=100., max_height_m=50., dx_m=5., dz_m=1.)
     params.rational_approx_order = (1, 2)
@@ -68,7 +68,7 @@ def test_common_layer_knots():
 
 
 def test_unsupported_range_solver():
-    from pywaveprop.rwp_jax import RWPComputationalParams, RWPGaussSourceModel, create_rwp_model
+    from pywaveprop.rwp import RWPComputationalParams, RWPGaussSourceModel, create_rwp_model
     profile = RangeDependentNProfileModel([0., 19.], [0., 20.], [[0., 0.], [1., 1.]])
     params = RWPComputationalParams(max_range_m=19., dx_m=1., dz_m=.25)
     params.approx_method = "ssw"

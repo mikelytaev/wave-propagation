@@ -3,10 +3,10 @@
 ```{toctree}
 :maxdepth: 2
 
-notebooks/std_atmosphere_jax
-notebooks/elevated_duct_jax
-notebooks/brewster_angle_jax
-notebooks/irregular_terrain_jax
+notebooks/std_atmosphere
+notebooks/elevated_duct
+notebooks/brewster_angle
+notebooks/irregular_terrain
 ```
 
 For diffraction by thin screens see [Knife-edge diffraction](knife_edge.md), including

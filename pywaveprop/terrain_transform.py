@@ -23,7 +23,7 @@ derivative,
 and they coincide with the physical ones (up to the constant vertical offset
 ``z_off``) in the identity region, where the upper nonlocal boundary condition
 is imposed.  This module is NumPy only; the propagator that uses it lives in
-:mod:`pywaveprop.helmholtz_tf_jax`.
+:mod:`pywaveprop.helmholtz_tf`.
 """
 from dataclasses import dataclass
 

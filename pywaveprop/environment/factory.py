@@ -1,8 +1,8 @@
 """Build JAX propagation environment models from geolocated data.
 
 These helpers glue the geospatial loaders (elevation, landcover, bathymetry,
-Argo) onto :class:`pywaveprop.rwp_jax.TroposphereModel` and
-:class:`pywaveprop.uwa_jax.UnderwaterEnvironmentModel` so users can go from
+Argo) onto :class:`pywaveprop.rwp.TroposphereModel` and
+:class:`pywaveprop.uwa.UnderwaterEnvironmentModel` so users can go from
 ``(lat, lon)`` to a ready-to-propagate environment with a single call.
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ def get_troposphere_model(lat1: float, lon1: float,
                           evaporation_duct_height_m: Optional[float] = None,
                           elevation_cache: ElevationTileCache | None = None,
                           landcover: LandCoverLookup | None = None):
-    """Build a :class:`pywaveprop.rwp_jax.TroposphereModel` for a path.
+    """Build a :class:`pywaveprop.rwp.TroposphereModel` for a path.
 
     The terrain is sampled along the great-circle path between the endpoints;
     elevations below sea level (from bathymetry-carrying tiles) are clamped to
@@ -34,9 +34,9 @@ def get_troposphere_model(lat1: float, lon1: float,
     Ground permittivity and conductivity are derived from the mean ESA
     WorldCover class along the path when ``use_landcover=True``.
     """
-    from pywaveprop.rwp_jax import (TroposphereModel, GroundMaterial,
+    from pywaveprop.rwp import (TroposphereModel, GroundMaterial,
                                     EmptyNProfileModel, EvaporationDuctModel)
-    from pywaveprop.helmholtz_jax import PiecewiseLinearTerrainModel
+    from pywaveprop.helmholtz import PiecewiseLinearTerrainModel
 
     cache = elevation_cache if elevation_cache is not None \
         else ElevationTileCache(resolution=resolution)
@@ -91,15 +91,15 @@ def get_underwater_environment_model(lat1: float, lon1: float,
                                      svp: SoundVelocityProfile | None = None,
                                      bathymetry: BathymetryProfile | None = None,
                                      ):
-    """Build a :class:`pywaveprop.uwa_jax.UnderwaterEnvironmentModel`.
+    """Build a :class:`pywaveprop.uwa.UnderwaterEnvironmentModel`.
 
     The water column SSP is fetched from Argo; the seafloor range-dependent
     depth is taken from the bathymetry tiles. A single homogeneous bottom
     layer is added underneath (``bottom_*`` parameters).
     """
-    from pywaveprop.uwa_jax import (UnderwaterEnvironmentModel,
+    from pywaveprop.uwa import (UnderwaterEnvironmentModel,
                                     UnderwaterLayerModel)
-    from pywaveprop.helmholtz_jax import (PiecewiseLinearTerrainModel,
+    from pywaveprop.helmholtz import (PiecewiseLinearTerrainModel,
                                           PiecewiseLinearWaveSpeedModel,
                                           LinearSlopeWaveSpeedModel)
 

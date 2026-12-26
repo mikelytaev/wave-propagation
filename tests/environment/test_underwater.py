@@ -59,7 +59,7 @@ def test_underwater_environment_model_from_coords(fixture_cache_root):
 def test_uwa_forward_task_from_environment(fixture_cache_root):
     jax = pytest.importorskip("jax")
     from pywaveprop.environment import get_underwater_environment_model
-    from pywaveprop.uwa_jax import UWAGaussSourceModel, uwa_forward_task
+    from pywaveprop.uwa import UWAGaussSourceModel, uwa_forward_task
     from pywaveprop.uwa_utils import UWAComputationalParams
 
     env = get_underwater_environment_model(

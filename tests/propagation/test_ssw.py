@@ -11,7 +11,7 @@ The SSW solver is validated on
   finite-difference (Padé) propagators of the package.
 
 Every test writes an HTML report and an ``.npz`` with the raw results into
-``test_reports/`` (see ``tests/pywaveprop_jax/reporting.py``).
+``test_reports/`` (see ``tests/propagation/reporting.py``).
 """
 import cmath
 import math as fm
@@ -23,11 +23,11 @@ import jax.numpy as jnp
 import numpy as np
 
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import ConstWaveSpeedModel, PiecewiseLinearTerrainModel
-from pywaveprop.helmholtz_ssf_jax import SSFHelmholtzPropagator
-from pywaveprop.helmholtz_ssw_jax import PeriodicFWT, SSWHelmholtzPropagator
+from pywaveprop.helmholtz import ConstWaveSpeedModel, PiecewiseLinearTerrainModel
+from pywaveprop.helmholtz_ssf import SSFHelmholtzPropagator
+from pywaveprop.helmholtz_ssw import PeriodicFWT, SSWHelmholtzPropagator
 from pywaveprop.rwp_field import RWPField
-from pywaveprop.rwp_jax import (
+from pywaveprop.rwp import (
     EvaporationDuctModel,
     GroundMaterial,
     PiecewiseLinearNProfileModel,
@@ -41,8 +41,8 @@ from pywaveprop.rwp_jax import (
     rwp_forward_task,
 )
 from pywaveprop.utils.wavelets import filter_bank
-from tests.pywaveprop_jax.reporting import TestReport
-from tests.pywaveprop_jax.test_ssf_jax import _compare_cuts, _db_stats, _report_setup, _two_ray_field
+from tests.propagation.reporting import TestReport
+from tests.propagation.test_ssf import _compare_cuts, _db_stats, _report_setup, _two_ray_field
 
 
 def _run(src, env, params, method):

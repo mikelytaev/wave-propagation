@@ -3,12 +3,12 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from pywaveprop.helmholtz_jax import ConstWaveSpeedModel, RationalHelmholtzPropagator, RobinBC
+from pywaveprop.helmholtz import ConstWaveSpeedModel, RationalHelmholtzPropagator, RobinBC
 from pywaveprop.kediffraction import KnifeEdgeDiffractionCalculator
-from pywaveprop.rwp_jax import (KnifeEdge, RWPComputationalParams, RWPGaussSourceModel,
+from pywaveprop.rwp import (KnifeEdge, RWPComputationalParams, RWPGaussSourceModel,
                                 TroposphereModel, create_rwp_model)
-from tests.pywaveprop_jax import reporting
-from tests.pywaveprop_jax.pe_test_utils import (K0, X, Z, aperture, beam_setup, gaussian_beam,
+from tests.propagation import reporting
+from tests.propagation.pe_test_utils import (K0, X, Z, aperture, beam_setup, gaussian_beam,
                                                model, report, sample_field)
 
 

@@ -18,7 +18,7 @@ rational propagator reduces, in terms of ``psi``, to
     m = r^2,   het = (k^2 h_xi^2 - V) / beta^2 - 1,
 
 i.e. to the density-weighted Numerov scheme of
-:class:`pywaveprop.helmholtz_jax.RationalHelmholtzPropagator` with the extra
+:class:`pywaveprop.helmholtz.RationalHelmholtzPropagator` with the extra
 weight ``m``.  No term of the rational approximation is touched, so any order
 and any propagation angle the approximation resolves are supported.  The map
 is the identity at the top of the domain, where the upper discrete nonlocal
@@ -38,7 +38,7 @@ from jax import tree_util
 
 from pywaveprop.grid_optimizer import get_optimal_grid, get_last_ratinterp_xi_bounds
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import RationalHelmholtzPropagator
+from pywaveprop.helmholtz import RationalHelmholtzPropagator
 from pywaveprop.utils.approximation import pade_propagator_coefs, polynomial_roots
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 
@@ -223,7 +223,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
 
         ``lower_bc='impedance'`` imposes the Leontovich condition
         ``d psi / dn + lower_impedance_alpha * psi = 0`` on the ground (see
-        :func:`pywaveprop.helmholtz_ssf_jax.impedance_alpha`).  A range-dependent
+        :func:`pywaveprop.helmholtz_ssf.impedance_alpha`).  A range-dependent
         ground is a callable: ``lower_impedance_alpha(x_ground)`` returns ``alpha``
         for the physical range ``x_ground`` of the ground node of every coarse
         column (one value per column, interpolated linearly in between).
@@ -605,7 +605,7 @@ class TerrainFollowingHelmholtzPropagator(RationalHelmholtzPropagator):
         continued fraction of a linear profile).  ``het`` continues linearly in
         physical height above the top node.  ``n_rows`` overrides the tail start
         ``J - N`` (for tests: a larger value starts inside the uniform tail)."""
-        from pywaveprop.jax_utils import bessel_ratio_4th_order, sqr_eq
+        from pywaveprop.utils.boundary import bessel_ratio_4th_order, sqr_eq
         t = self.tables
         eta_a, s_max, ramp = t['stretch']
         d, al = self.dz_m, self.alpha

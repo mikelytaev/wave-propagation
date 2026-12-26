@@ -25,10 +25,10 @@ import jax.numpy as jnp
 import numpy as np
 
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import ConstWaveSpeedModel, PiecewiseLinearTerrainModel
-from pywaveprop.helmholtz_ssf_jax import SSFHelmholtzPropagator, impedance_alpha
+from pywaveprop.helmholtz import ConstWaveSpeedModel, PiecewiseLinearTerrainModel
+from pywaveprop.helmholtz_ssf import SSFHelmholtzPropagator, impedance_alpha
 from pywaveprop.rwp_field import RWPField
-from pywaveprop.rwp_jax import (
+from pywaveprop.rwp import (
     EvaporationDuctModel,
     GroundMaterial,
     PiecewiseLinearNProfileModel,
@@ -40,7 +40,7 @@ from pywaveprop.rwp_jax import (
     create_rwp_ssf_model,
     rwp_forward_task,
 )
-from tests.pywaveprop_jax.reporting import TestReport
+from tests.propagation.reporting import TestReport
 
 
 def _run(src, env, params, method):
@@ -75,7 +75,7 @@ def _db_stats(ref: RWPField, other: RWPField, z_m, x_skip=0.2, floor_db=-40.0, n
 def _two_ray_field(src: RWPGaussSourceModel, x_grid, z_grid, eps=None, sigma=0.0):
     """Two-ray reference scaled to the PE reduced field (``sqrt(x)`` spreading removed)."""
     from pywaveprop.utils.tworay import TwoRayModel
-    from pywaveprop.rwp_jax import GroundMaterial
+    from pywaveprop.rwp import GroundMaterial
     ground = None if eps is None else GroundMaterial(eps=eps, sigma=sigma)
     x_grid = np.asarray(x_grid)
     z_grid = np.asarray(z_grid)

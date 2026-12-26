@@ -11,14 +11,14 @@ propagators
 ### Helmholtz propagator
 
 ```{eval-rst}
-.. automodule:: pywaveprop.helmholtz_jax
+.. automodule:: pywaveprop.helmholtz
    :members:
 ```
 
 ### Terrain-following rational propagator
 
 ```{eval-rst}
-.. automodule:: pywaveprop.helmholtz_tf_jax
+.. automodule:: pywaveprop.helmholtz_tf
    :members:
 ```
 
@@ -30,21 +30,21 @@ propagators
 ### Split-step Fourier propagator
 
 ```{eval-rst}
-.. automodule:: pywaveprop.helmholtz_ssf_jax
+.. automodule:: pywaveprop.helmholtz_ssf
    :members:
 ```
 
 ### Rank-adaptive split-step Fourier propagator
 
 ```{eval-rst}
-.. automodule:: pywaveprop.helmholtz_rassf_jax
+.. automodule:: pywaveprop.helmholtz_rassf
    :members:
 ```
 
 ### Split-step wavelet propagator
 
 ```{eval-rst}
-.. automodule:: pywaveprop.helmholtz_ssw_jax
+.. automodule:: pywaveprop.helmholtz_ssw
    :members:
 ```
 
@@ -56,7 +56,7 @@ propagators
 ### Tropospheric radio wave propagation
 
 ```{eval-rst}
-.. automodule:: pywaveprop.rwp_jax
+.. automodule:: pywaveprop.rwp
    :members:
 ```
 
@@ -68,7 +68,7 @@ propagators
 ### Underwater acoustics
 
 ```{eval-rst}
-.. automodule:: pywaveprop.uwa_jax
+.. automodule:: pywaveprop.uwa
    :members:
 ```
 
@@ -90,7 +90,7 @@ propagators
 ```
 
 ```{eval-rst}
-.. automodule:: pywaveprop.helmholtz_shiftmap_jax
+.. automodule:: pywaveprop.helmholtz_shiftmap
    :members:
 ```
 

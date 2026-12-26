@@ -17,7 +17,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from pywaveprop.helmholtz_jax import (
+from pywaveprop.helmholtz import (
     RegularGrid,
     ConstWaveSpeedModel,
     LinearSlopeWaveSpeedModel,
@@ -31,7 +31,7 @@ from pywaveprop.helmholtz_jax import (
     AbstractWaveSpeedModel,
 )
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.jax_utils import bessel_ratio_4th_order, sqr_eq
+from pywaveprop.utils.boundary import bessel_ratio_4th_order, sqr_eq
 
 
 class TestRegularGrid(unittest.TestCase):
@@ -396,30 +396,37 @@ class TestRationalHelmholtzPropagator(unittest.TestCase):
         # Field should not blow up
         self.assertTrue(float(jnp.max(jnp.abs(result))) < 100.0)
 
-    @unittest.skip("Slow NLBC computation on CPU; tested via RWP/UWA integration tests")
     def test_create_factory(self):
-        """Test the create() factory method with grid optimization."""
+        """Check grid selection and the transparent boundary on a short path."""
         freq_hz = 300e6
         k0 = 2 * fm.pi * freq_hz / 3e8
         kz_max = k0 * fm.sin(fm.radians(15))
         wave_speed = ConstWaveSpeedModel(c0=3e8)
 
+        mesh = HelmholtzMeshParams2D(
+            x_size_m=40., z_size_m=6., x_n_upper_bound=22, z_n_upper_bound=42,
+        )
         prop = RationalHelmholtzPropagator.create(
             freq_hz=freq_hz,
             wave_speed=wave_speed,
             kz_max=kz_max,
             k_bounds=(k0 * 0.99, k0 * 1.01),
             precision=0.01,
-            mesh_params=HelmholtzMeshParams2D(
-                x_size_m=1000.0,
-                z_size_m=300.0,
-                x_n_upper_bound=100,
-                z_n_upper_bound=100,
-            ),
+            mesh_params=mesh,
+            rational_approx_order=(1, 2),
         )
         self.assertIsInstance(prop, RationalHelmholtzPropagator)
-        self.assertGreater(prop.x_n, 0)
-        self.assertGreater(prop.z_n, 0)
+        self.assertEqual(prop.order, (1, 2))
+        for grid, size, limit in (
+            (prop.x_output_grid(), mesh.x_size_m, mesh.x_n_upper_bound),
+            (prop.z_output_grid(), mesh.z_size_m, mesh.z_n_upper_bound),
+        ):
+            self.assertLessEqual(len(grid), limit)
+            self.assertAlmostEqual(float(grid[-1]), size)
+        kernel = np.asarray(prop.upper_nlbc_coefs)
+        self.assertEqual(kernel.shape, (prop.x_n, 2, 2))
+        self.assertTrue(np.isfinite(kernel).all())
+        self.assertGreater(np.linalg.norm(kernel), 0.)
 
 
 class TestMeshParams2D(unittest.TestCase):

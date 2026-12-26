@@ -3,7 +3,7 @@
 Converts numerical-weather-prediction thermodynamic fields (pressure,
 temperature, humidity) into radio refractivity ``N`` and modified refractivity
 ``M``, the quantity the tropospheric parabolic-equation solvers in
-:mod:`pywaveprop.rwp_jax` propagate through.
+:mod:`pywaveprop.rwp` propagate through.
 
 The module is deliberately dependency-light (NumPy only) so it can be used on
 its own, without the GFS download layer in

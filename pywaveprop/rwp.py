@@ -8,15 +8,15 @@ import cmath as cm
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
-from pywaveprop.helmholtz_jax import RegularGrid, AbstractWaveSpeedModel, RationalHelmholtzPropagator, \
+from pywaveprop.helmholtz import RegularGrid, AbstractWaveSpeedModel, RationalHelmholtzPropagator, \
     AbstractTerrainModel, PiecewiseLinearTerrainModel, LowerLayerModel, KnifeEdge
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_ssf_jax import SSFHelmholtzPropagator, impedance_alpha
-from pywaveprop.helmholtz_rassf_jax import RankAdaptiveSSFPropagator
-from pywaveprop.helmholtz_ssw_jax import SSWHelmholtzPropagator
+from pywaveprop.helmholtz_ssf import SSFHelmholtzPropagator, impedance_alpha
+from pywaveprop.helmholtz_rassf import RankAdaptiveSSFPropagator
+from pywaveprop.helmholtz_ssw import SSWHelmholtzPropagator
 from pywaveprop.utils.reflection import reflection_coef
 from pywaveprop.rwp_field import RWPField, TerrainFollowingRWPField, RWPRandomField
-from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium
+from pywaveprop.helmholtz_tf import TerrainFollowingHelmholtzPropagator, TFMedium
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 import jax
 import jax.numpy as jnp
@@ -1147,7 +1147,7 @@ def _ground_impedance_alphas(k0, x_grid, eps_ground, polarization):
 def create_rwp_tf_model(src: RWPGaussSourceModel, env: TroposphereModel, params: RWPComputationalParams):
     """Rational propagator in orthogonal terrain-following coordinates
     (``params.terrain_method = 'transform'``), see
-    :class:`pywaveprop.helmholtz_tf_jax.TerrainFollowingHelmholtzPropagator`.
+    :class:`pywaveprop.helmholtz_tf.TerrainFollowingHelmholtzPropagator`.
 
     The ground is perfectly conducting (Dirichlet (H) or Neumann (V) condition
     on the terrain) or, when ``env.ground_material`` is given, the Leontovich

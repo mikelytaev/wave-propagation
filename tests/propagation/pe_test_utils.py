@@ -2,9 +2,9 @@
 import jax.numpy as jnp
 import numpy as np
 
-from pywaveprop.helmholtz_jax import ConstWaveSpeedModel, RationalHelmholtzPropagator, RobinBC
-from pywaveprop.rwp_jax import RWPGaussSourceModel
-from tests.pywaveprop_jax.reporting import TestReport
+from pywaveprop.helmholtz import ConstWaveSpeedModel, RationalHelmholtzPropagator, RobinBC
+from pywaveprop.rwp import RWPGaussSourceModel
+from tests.propagation.reporting import TestReport
 
 
 K0 = 2*np.pi

@@ -43,7 +43,7 @@ def test_tropospheric_environment_from_coords(fixture_cache_root):
 def test_rwp_forward_task_with_loaded_terrain(fixture_cache_root):
     jax = pytest.importorskip("jax")
     from pywaveprop.environment import get_troposphere_model
-    from pywaveprop.rwp_jax import (RWPComputationalParams,
+    from pywaveprop.rwp import (RWPComputationalParams,
                                     RWPGaussSourceModel, rwp_forward_task)
 
     env = get_troposphere_model(

@@ -18,8 +18,8 @@ Submodules:
     - :mod:`~pywaveprop.environment.nwp`: GFS -> ``M(height, lat, lon)`` cubes
       and range-dependent ``M(x, z)`` transects for the PE solvers.
     - :mod:`~pywaveprop.environment.factory`: high-level factories that
-      build :class:`pywaveprop.rwp_jax.TroposphereModel` and
-      :class:`pywaveprop.uwa_jax.UnderwaterEnvironmentModel` from
+      build :class:`pywaveprop.rwp.TroposphereModel` and
+      :class:`pywaveprop.uwa.UnderwaterEnvironmentModel` from
       ``(lat, lon)`` inputs.
 
 All downloaded data is cached to ``~/.cache/pywaveprop/`` (override via the

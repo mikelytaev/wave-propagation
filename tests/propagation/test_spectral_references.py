@@ -2,7 +2,7 @@
 import numpy as np
 from scipy.special import hankel1
 
-from tests.pywaveprop_jax.pe_test_utils import K0, X, Z, beam_setup, gaussian_beam, report, sample_field
+from tests.propagation.pe_test_utils import K0, X, Z, beam_setup, gaussian_beam, report, sample_field
 from tests.references import DeltaFunction, WaveNumberIntegrator, WaveNumberIntegratorParams
 
 

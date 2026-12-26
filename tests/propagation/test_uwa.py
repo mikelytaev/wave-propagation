@@ -17,7 +17,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from pywaveprop.uwa_jax import (
+from pywaveprop.uwa import (
     UWAGaussSourceModel,
     UnderwaterLayerModel,
     UnderwaterEnvironmentModel,
@@ -28,7 +28,7 @@ from pywaveprop.uwa_jax import (
     minmax_k,
 )
 from pywaveprop.uwa_utils import UWAComputationalParams
-from pywaveprop.helmholtz_jax import (
+from pywaveprop.helmholtz import (
     ConstWaveSpeedModel,
     LinearSlopeWaveSpeedModel,
     PiecewiseLinearWaveSpeedModel,

@@ -23,7 +23,7 @@ homogeneous atmosphere.
 
 notebooks/knife_edges
 notebooks/knife_edge_in_elevated_duct
-notebooks/knife_edges_jax
+notebooks/knife_edges_in_evaporation_duct
 ```
 
 ## Setting up a screen
@@ -33,7 +33,7 @@ Use horizontal polarization and the Cartesian rational solver with
 source. The direct ray to a receiver at the same height grazes the tip.
 
 ```python
-from pywaveprop.rwp_jax import (
+from pywaveprop.rwp import (
     KnifeEdge, RWPGaussSourceModel, RWPComputationalParams,
     TroposphereModel, rwp_forward_task,
 )
@@ -91,7 +91,7 @@ Under JIT the propagator returns a field of NaNs on failure.
 To inspect the residual directly, use the lower-level propagator.
 
 ```python
-from pywaveprop.rwp_jax import create_rwp_model
+from pywaveprop.rwp import create_rwp_model
 
 model = create_rwp_model(src, env, params)
 initial = src.aperture(model.z_computational_grid())
@@ -140,7 +140,7 @@ path and increase the spectral resolution to check convergence.
 Run the fast physics, 100 m spectral comparisons and GMRES checks with
 
 ```bash
-python -m pytest -m "not slow" tests/pywaveprop_jax/test_knife_edges.py tests/pywaveprop_jax/test_reflection_gmres.py
+python -m pytest -m "not slow" tests/propagation/test_knife_edges.py tests/propagation/test_reflection_gmres.py
 ```
 
 The two-screen comparison checks two reflected sweeps and GMRES against
@@ -148,7 +148,7 @@ a shared spectral reference. To run just the three full-resolution notebook
 cases on the 1 km path, use
 
 ```bash
-python -m pytest -m slow tests/pywaveprop_jax/test_knife_edges.py
+python -m pytest -m slow tests/propagation/test_knife_edges.py
 ```
 
 Without a marker filter, pytest runs both groups. The five-screen

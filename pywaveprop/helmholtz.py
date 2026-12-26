@@ -9,7 +9,7 @@ from jax import numpy as jnp
 
 from pywaveprop.grid_optimizer import get_optimal_grid, get_last_ratinterp_xi_bounds
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.jax_utils import bessel_ratio_4th_order, sqr_eq
+from pywaveprop.utils.boundary import bessel_ratio_4th_order, sqr_eq
 from pywaveprop.utils.approximation import pade_propagator_coefs, ratinterp_propagator_coefs
 from pywaveprop.transforms.fcc_fourier import FCCAdaptiveFourier
 import numpy as np
@@ -573,7 +573,7 @@ class RationalHelmholtzPropagator:
         self.lower_layer = lower_layer
         # Physical height of the lowest grid node: the computational domain is
         # [z_offset_m, z_offset_m + (z_n - 1) * dz_m] (used to lift the lower
-        # boundary above a rough sea surface, see pywaveprop.rwp_jax.RoughSeaSurface).
+        # boundary above a rough sea surface, see pywaveprop.rwp.RoughSeaSurface).
         self.z_offset_m = float(z_offset_m)
         if self.z_offset_m != 0.0 and any(v is not None for v in (rho, lower_terrain, upper_terrain, lower_layer)):
             raise ValueError("z_offset_m is only supported without rho, terrain and lower layer")

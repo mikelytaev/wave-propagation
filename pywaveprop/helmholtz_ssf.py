@@ -1,7 +1,7 @@
 """
 JAX-based 2D split-step Fourier (SSF) propagator for the Helmholtz equation.
 
-This is the spectral counterpart of :class:`pywaveprop.helmholtz_jax.RationalHelmholtzPropagator`
+This is the spectral counterpart of :class:`pywaveprop.helmholtz.RationalHelmholtzPropagator`
 and exposes the same high-level interface (``create`` / ``compute`` / grid
 accessors / pytree registration), so the two can be swapped in the RWP
 front-end. The reduced field ``u = psi * exp(-i beta x)`` is advanced in range
@@ -33,7 +33,7 @@ the field, so only ``jnp.fft`` is required.
 
 The upper boundary is handled with an absorbing layer (cos^2 taper) appended
 above ``z_size_m``; the lower terrain and the optional lower slab
-(:class:`~pywaveprop.helmholtz_jax.LowerLayerModel`) are treated exactly like
+(:class:`~pywaveprop.helmholtz.LowerLayerModel`) are treated exactly like
 in the rational propagator, i.e. as a staircase mask and a range-dependent
 heterogeneity applied at every range step.
 """
@@ -48,7 +48,7 @@ from jax import tree_util
 jax.config.update("jax_enable_x64", True)
 
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import RegularGrid, LowerLayerModel, interpolate_columns
+from pywaveprop.helmholtz import RegularGrid, LowerLayerModel, interpolate_columns
 
 
 def impedance_alpha(k0: float, eps_complex: complex, polarization: str) -> complex:
@@ -480,7 +480,7 @@ class SSFHelmholtzPropagator:
         else:
             self._abs_window = jnp.asarray(np.cos(np.pi / 2 * t) ** 2)
 
-        # terrain / slab geometry stored as O(x_n) index arrays (see helmholtz_jax)
+        # terrain / slab geometry stored as O(x_n) index arrays (see helmholtz)
         x_grid = RegularGrid(start=0, dx=self.dx_m, n=self.x_n)
         self._z_indices = jnp.arange(self.z_n)
         if self.lower_terrain is not None:

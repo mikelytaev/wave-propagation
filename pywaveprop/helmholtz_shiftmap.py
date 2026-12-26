@@ -23,7 +23,7 @@ The domain is truncated from above either by the discrete nonlocal boundary
 condition or by an absorbing layer (complex index ``i A ((zeta - zeta_a) / D)^2``
 over the thickness ``D`` and a zero field at the top), as in the literature.
 
-All marching is done by :class:`pywaveprop.helmholtz_tf_jax.TerrainFollowingHelmholtzPropagator`
+All marching is done by :class:`pywaveprop.helmholtz_tf.TerrainFollowingHelmholtzPropagator`
 with an identity map, so that the schemes differ only in the approximation.
 """
 from dataclasses import dataclass
@@ -32,7 +32,7 @@ from typing import Callable
 import jax.numpy as jnp
 import numpy as np
 
-from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium
+from pywaveprop.helmholtz_tf import TerrainFollowingHelmholtzPropagator, TFMedium
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 
 

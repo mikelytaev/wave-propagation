@@ -1,12 +1,12 @@
 """
 Tests for the orthogonal terrain-following coordinates
 (:mod:`pywaveprop.terrain_transform`) and the rational propagator built on them
-(:mod:`pywaveprop.helmholtz_tf_jax`).
+(:mod:`pywaveprop.helmholtz_tf`).
 
 * geometry of the map: orthogonality, exact boundary, identity region, vertical
   starting trajectory;
 * flat ground: the terrain-following propagator reproduces
-  :class:`pywaveprop.helmholtz_jax.RationalHelmholtzPropagator` to round-off,
+  :class:`pywaveprop.helmholtz.RationalHelmholtzPropagator` to round-off,
   including the upper nonlocal boundary condition;
 * an exact solution (complex-source-point beam reflected by a perfectly
   conducting slope) is reproduced to well below the staircase error;
@@ -28,15 +28,15 @@ import numpy as np
 from scipy.special import hankel1
 
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import (ConstWaveSpeedModel, LinearSlopeWaveSpeedModel, PiecewiseLinearTerrainModel,
+from pywaveprop.helmholtz import (ConstWaveSpeedModel, LinearSlopeWaveSpeedModel, PiecewiseLinearTerrainModel,
                                       RationalHelmholtzPropagator)
-from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium, fourth_root_factors
-from pywaveprop.helmholtz_ssf_jax import impedance_alpha
-from pywaveprop.rwp_jax import (GroundMaterial, PiecewiseLinearNProfileModel, ProxyWaveSpeedModel, RWPComputationalParams, RWPGaussSourceModel, TroposphereModel,
+from pywaveprop.helmholtz_tf import TerrainFollowingHelmholtzPropagator, TFMedium, fourth_root_factors
+from pywaveprop.helmholtz_ssf import impedance_alpha
+from pywaveprop.rwp import (GroundMaterial, PiecewiseLinearNProfileModel, ProxyWaveSpeedModel, RWPComputationalParams, RWPGaussSourceModel, TroposphereModel,
                                 create_rwp_model, create_rwp_ssf_model, rwp_forward_task)
 from pywaveprop.rwp_field import RWPField, TerrainFollowingRWPField
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
-from pywaveprop.uwa_jax import UnderwaterEnvironmentModel, UnderwaterLayerModel, UWAGaussSourceModel, uwa_forward_task
+from pywaveprop.uwa import UnderwaterEnvironmentModel, UnderwaterLayerModel, UWAGaussSourceModel, uwa_forward_task
 from pywaveprop.uwa_utils import UWAComputationalParams
 
 
@@ -284,7 +284,7 @@ class TestImpedanceGround(unittest.TestCase):
 
 
 class _ExactFieldSourceModel:
-    """Source model for ``rwp_jax`` whose aperture is a prescribed field on the vertical
+    """Source model for ``rwp`` whose aperture is a prescribed field on the vertical
     line ``x = 0`` (zero below the ground)."""
 
     def __init__(self, freq_hz, field, polarization, max_angle_deg):
@@ -297,7 +297,7 @@ class _ExactFieldSourceModel:
 
 
 def _rwp_model_on_grid(src, env, params, beta, dx, dz):
-    """The staircase of ``rwp_jax`` on the prescribed steps and reference wavenumber instead
+    """The staircase of ``rwp`` on the prescribed steps and reference wavenumber instead
     of the grid its optimizer selects: the model that ``create_rwp_model`` builds is kept
     whole (medium, terrain, ground condition) and only its grid is replaced."""
     own = create_rwp_model(src, env, params)
@@ -378,7 +378,7 @@ class _SlopeCase:
         return self.error(u, ue, self.mask(x, z)), (float(p.beta), float(p.dx_m), float(p.dz_m))
 
     def staircase(self, beta, dx, dz):
-        """The package staircase of ``rwp_jax`` on the Cartesian domain ``[0, x_max] x [0, z_top]``
+        """The package staircase of ``rwp`` on the Cartesian domain ``[0, x_max] x [0, z_top]``
         with the steps and the reference wavenumber of the terrain-following run, started
         from the exact field on ``x = 0``."""
         terrain = PiecewiseLinearTerrainModel(np.array([0.0, self.x_max]), np.array([0.0, self.s * self.x_max]))

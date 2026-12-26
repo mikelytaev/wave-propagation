@@ -4,7 +4,7 @@ import math
 import numpy as np
 
 from pywaveprop.rwp_field import RWPField
-from pywaveprop.rwp_jax import EmptyNProfileModel, RWPGaussSourceModel, RWPVerticalArray
+from pywaveprop.rwp import EmptyNProfileModel, RWPGaussSourceModel, RWPVerticalArray
 from ._thin_scattering import Plate, SpectralIntegrationMethod, ThinScattering, ThinScatteringComputationalParams
 
 

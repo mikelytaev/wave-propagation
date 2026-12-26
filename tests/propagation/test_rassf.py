@@ -30,12 +30,12 @@ import jax.numpy as jnp
 import numpy as np
 
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import ConstWaveSpeedModel, PiecewiseLinearTerrainModel
-from pywaveprop.helmholtz_rassf_jax import (RankAdaptiveSSFPropagator, cross_approximation,
+from pywaveprop.helmholtz import ConstWaveSpeedModel, PiecewiseLinearTerrainModel
+from pywaveprop.helmholtz_rassf import (RankAdaptiveSSFPropagator, cross_approximation,
                                             exact_one_way_stratified, symbol_factors)
-from pywaveprop.helmholtz_ssf_jax import SSFHelmholtzPropagator
+from pywaveprop.helmholtz_ssf import SSFHelmholtzPropagator
 from pywaveprop.rwp_field import RWPField
-from pywaveprop.rwp_jax import (
+from pywaveprop.rwp import (
     EvaporationDuctModel,
     GroundMaterial,
     PiecewiseLinearNProfileModel,
@@ -48,8 +48,8 @@ from pywaveprop.rwp_jax import (
     create_rwp_ssf_model,
     rwp_forward_task,
 )
-from tests.pywaveprop_jax.reporting import TestReport
-from tests.pywaveprop_jax.test_ssf_jax import _compare_cuts, _db_stats, _two_ray_field
+from tests.propagation.reporting import TestReport
+from tests.propagation.test_ssf import _compare_cuts, _db_stats, _two_ray_field
 
 
 def _run(src, env, params, method, **kwargs):

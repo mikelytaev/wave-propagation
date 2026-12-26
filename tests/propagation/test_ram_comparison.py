@@ -2,8 +2,8 @@
 import numpy as np
 import pytest
 
-from pywaveprop.helmholtz_jax import ConstWaveSpeedModel, PiecewiseLinearTerrainModel
-from pywaveprop.uwa_jax import (UWAGaussSourceModel, UnderwaterLayerModel,
+from pywaveprop.helmholtz import ConstWaveSpeedModel, PiecewiseLinearTerrainModel
+from pywaveprop.uwa import (UWAGaussSourceModel, UnderwaterLayerModel,
                                 UnderwaterEnvironmentModel, uwa_forward_task)
 from pywaveprop.uwa_utils import UWAComputationalParams
 

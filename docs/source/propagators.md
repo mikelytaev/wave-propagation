@@ -71,7 +71,7 @@ exterior medium. For a cached lower reflection kernel also set
 
 ## Independent validation
 
-Run `python -m pytest -s tests/pywaveprop_jax/test_ram_comparison.py`
+Run `python -m pytest -s tests/propagation/test_ram_comparison.py`
 after installing the test and reference extras. PyRAM implements RAM 1.5.
 Both tests use 100 Hz, 50 m source and receiver depths, 1500 m/s water
 and a 1700 m/s absorbing bottom. One test uses 300 m water depth. In the
@@ -87,7 +87,7 @@ half-plane diffraction limit. Run the independent spectral comparisons
 from the repository root with
 
 ```bash
-python -m pytest -m "not slow" tests/pywaveprop_jax/test_spectral_references.py tests/pywaveprop_jax/test_knife_edges.py
+python -m pytest -m "not slow" tests/propagation/test_spectral_references.py tests/propagation/test_knife_edges.py
 ```
 
 * `tests.references.WaveNumberIntegrator` checks the complex Gaussian beam field over

@@ -14,7 +14,7 @@ Tests cover:
 Set the environment variable TEST_PLOTS to a directory path to generate
 diagnostic plots for each test, e.g.::
 
-    TEST_PLOTS=./test_plots python -m pytest tests/pywaveprop_jax/test_rwp_jax.py
+    TEST_PLOTS=./test_plots python -m pytest tests/propagation/test_rwp.py
 """
 import os
 import unittest
@@ -65,7 +65,7 @@ def _plot_field_2d(field, title="", filename="field", vmin=-60, vmax=0):
     plt.title(title)
     _save_fig(filename)
 
-from pywaveprop.rwp_jax import (
+from pywaveprop.rwp import (
     RWPGaussSourceModel,
     RWPComputationalParams,
     TroposphereModel,
@@ -81,7 +81,7 @@ from pywaveprop.rwp_jax import (
     rwp_forward_task,
     minmax_k,
 )
-from pywaveprop.helmholtz_jax import PiecewiseLinearTerrainModel
+from pywaveprop.helmholtz import PiecewiseLinearTerrainModel
 from pywaveprop.rwp_field import RWPField, RWPRandomField
 
 
@@ -998,7 +998,7 @@ class TestGroundMaterialOnTerrain(unittest.TestCase):
     def test_terrain_moves_the_ground_condition_to_the_ground_node(self):
         """Without a terrain the material is the lower NLBC on the bottom row; with a terrain
         it is the Leontovich condition on the ground node of every column."""
-        from pywaveprop.helmholtz_ssf_jax import impedance_alpha
+        from pywaveprop.helmholtz_ssf import impedance_alpha
         src, env, params = self._scenario(self.SEA, 'V', 5.0)
         model = create_rwp_model(src, env, params)
         self.assertTrue(model.has_lower_nlbc)
@@ -1444,8 +1444,8 @@ class TestVegetationLayer(unittest.TestCase):
 
     def test_slab_attenuation_matches_theory(self):
         import cmath
-        from pywaveprop.helmholtz_jax import PiecewiseLinearTerrainModel
-        from pywaveprop.rwp_jax import (GroundMaterial, RWPComputationalParams,
+        from pywaveprop.helmholtz import PiecewiseLinearTerrainModel
+        from pywaveprop.rwp import (GroundMaterial, RWPComputationalParams,
                                         RWPGaussSourceModel, TroposphereModel,
                                         VegetationLayerModel, create_rwp_model)
         f = 300e6

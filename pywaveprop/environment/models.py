@@ -1,7 +1,7 @@
 """Lightweight geospatial environment data structures.
 
 These are intentionally decoupled from the JAX-based propagation models in
-``pywaveprop.rwp_jax`` and ``pywaveprop.uwa_jax``. They are plain dataclasses
+``pywaveprop.rwp`` and ``pywaveprop.uwa``. They are plain dataclasses
 that describe the environment data pulled from external sources (SRTM,
 WorldCover, GEBCO, Argo) so the same objects can be re-used by the
 tropospheric and underwater propagation factories.
@@ -116,7 +116,7 @@ class RefractivityTransect:
 
     def troposphere(self, normalize_top=True):
         """Create a range-dependent atmosphere from absolute modified refractivity."""
-        from pywaveprop.rwp_jax import TroposphereModel, RangeDependentNProfileModel
+        from pywaveprop.rwp import TroposphereModel, RangeDependentNProfileModel
         values = np.asarray(self.M)
         if normalize_top:
             values = values - (values[:, -1:] - values[0, -1])

@@ -21,7 +21,7 @@ mirrored field (``-u`` for a Dirichlet / horizontally polarised PEC ground,
 ground is handled as in the SSW literature by propagating the discrete
 mixed Fourier transform variable ``w = du/dz + alpha u`` (Dirichlet type) with
 the wavelet scheme while the surface-wave amplitudes are propagated
-analytically (see :class:`~pywaveprop.helmholtz_ssf_jax.DMFTBoundary`).
+analytically (see :class:`~pywaveprop.helmholtz_ssf.DMFTBoundary`).
 
 Compression thresholds follow the closed-form rule of Bonnafont et al. (URSI
 Radio Science Letters, 2021): for a target accumulated relative error
@@ -44,8 +44,8 @@ from jax.experimental import sparse as jsparse
 jax.config.update("jax_enable_x64", True)
 
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import RegularGrid, LowerLayerModel
-from pywaveprop.helmholtz_ssf_jax import DMFTBoundary
+from pywaveprop.helmholtz import RegularGrid, LowerLayerModel
+from pywaveprop.helmholtz_ssf import DMFTBoundary
 from pywaveprop.utils.wavelets import filter_bank
 
 

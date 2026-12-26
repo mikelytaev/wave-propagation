@@ -40,7 +40,7 @@ the one-way solution with the *exact* wide-angle symbol, without the
 ``(k - beta)(1 / cos(theta) - 1)`` phase error of the phase-screen SSF. The
 cost per step is ``2 r`` FFTs (or ``r + 1`` with ``composition='one_sided'``).
 
-As in :class:`~pywaveprop.helmholtz_ssf_jax.SSFHelmholtzPropagator`, ``F`` is
+As in :class:`~pywaveprop.helmholtz_ssf.SSFHelmholtzPropagator`, ``F`` is
 the transform matched to the lower boundary: DST-I (``'dirichlet'``), DCT-I
 (``'neumann'``) or the discrete mixed Fourier transform (``'impedance'``,
 Dockery-Kuttler). For the DMFT the two discrete surface-wave modes are
@@ -55,7 +55,7 @@ one-way propagation within the step and does not depend on the number of
 steps, in contrast to the per-step cosine window of the SSF, which fails once
 a wave crosses the layer within a single step.
 
-Terrain, the lower slab (:class:`~pywaveprop.helmholtz_jax.LowerLayerModel`)
+Terrain, the lower slab (:class:`~pywaveprop.helmholtz.LowerLayerModel`)
 and the interface (``create`` / ``compute`` / grids / pytree) are identical to
 the SSF propagator; the low-rank factors are built once per distinct vertical
 profile (the slab thickness is range dependent), all with numpy, and the
@@ -72,8 +72,8 @@ from jax import tree_util
 jax.config.update("jax_enable_x64", True)
 
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import RegularGrid, LowerLayerModel
-from pywaveprop.helmholtz_ssf_jax import DMFTBoundary
+from pywaveprop.helmholtz import RegularGrid, LowerLayerModel
+from pywaveprop.helmholtz_ssf import DMFTBoundary
 
 
 # ------------------------------------------------------------------------- ACA
@@ -287,7 +287,7 @@ class RankAdaptiveSSFPropagator:
                composition: str = 'symmetric', absorber: str = 'profile', abs_attenuation_db: float = 40.0,
                symbol_tol: float = None, max_rank: int = 128, symbol_band: bool = True, **_ignored):
         """Build a propagator with the same conventions as
-        :meth:`~pywaveprop.helmholtz_ssf_jax.SSFHelmholtzPropagator.create`.
+        :meth:`~pywaveprop.helmholtz_ssf.SSFHelmholtzPropagator.create`.
 
         ``kz_max`` fixes the vertical grid (``dz <= pi / (spectral_margin kz_max)``).
         The range step defaults to the requested *output* step, since the
@@ -440,7 +440,7 @@ class RankAdaptiveSSFPropagator:
         het = het + 1j * self._abs_profile
         self.het = jnp.asarray(het)
 
-        # terrain / slab geometry stored as O(x_n) index arrays (see helmholtz_jax)
+        # terrain / slab geometry stored as O(x_n) index arrays (see helmholtz)
         x_grid = RegularGrid(start=0, dx=self.dx_m, n=self.x_n)
         self._z_indices = jnp.arange(self.z_n)
         if self.lower_terrain is not None:

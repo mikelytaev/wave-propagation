@@ -17,7 +17,7 @@ reference tests with `".[test,reference]"` and `python -m pytest`.
 ### Tropospheric radio wave propagation
 
 ```python
-from pywaveprop.rwp_jax import (
+from pywaveprop.rwp import (
     RWPGaussSourceModel, RWPComputationalParams,
     TroposphereModel, EvaporationDuctModel, rwp_forward_task,
 )
@@ -31,12 +31,12 @@ field = rwp_forward_task(src, env, params)
 ### Underwater acoustics
 
 ```python
-from pywaveprop.uwa_jax import (
+from pywaveprop.uwa import (
     UWAGaussSourceModel, UnderwaterLayerModel,
     UnderwaterEnvironmentModel, uwa_forward_task,
 )
 from pywaveprop.uwa_utils import UWAComputationalParams
-from pywaveprop.helmholtz_jax import ConstWaveSpeedModel
+from pywaveprop.helmholtz import ConstWaveSpeedModel
 
 src = UWAGaussSourceModel(freq_hz=500, depth_m=50, beam_width_deg=30)
 env = UnderwaterEnvironmentModel(layers=[

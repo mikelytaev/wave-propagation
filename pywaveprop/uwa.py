@@ -16,12 +16,12 @@ import numpy as np
 from jax import tree_util
 from jax import numpy as jnp
 
-from pywaveprop.helmholtz_jax import AbstractWaveSpeedModel, LinearSlopeWaveSpeedModel, \
+from pywaveprop.helmholtz import AbstractWaveSpeedModel, LinearSlopeWaveSpeedModel, \
     RationalHelmholtzPropagator, RegularGrid, PiecewiseLinearTerrainModel
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
 from pywaveprop.uwa_utils import UWAComputationalParams
 from pywaveprop.uwa_field import AcousticPressureField
-from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium
+from pywaveprop.helmholtz_tf import TerrainFollowingHelmholtzPropagator, TFMedium
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 
 

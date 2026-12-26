@@ -4,9 +4,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from pywaveprop.helmholtz_jax import KnifeEdge
-from pywaveprop import rwp_jax
-from tests.pywaveprop_jax.pe_test_utils import aperture, model
+from pywaveprop.helmholtz import KnifeEdge
+from pywaveprop import rwp
+from tests.propagation.pe_test_utils import aperture, model
 
 
 def test_single_screen_and_empty_path():
@@ -63,12 +63,12 @@ def test_gmres_failure_and_invalid_settings():
 
 def test_rwp_gmres(monkeypatch):
     prop = model()
-    monkeypatch.setattr(rwp_jax, "create_rwp_model", lambda *args: prop)
-    src = rwp_jax.RWPGaussSourceModel(freq_hz=3e8, height_m=5., beam_width_deg=15.)
-    env = rwp_jax.TroposphereModel(M0=0., slope=0., knife_edges=(KnifeEdge(4., 4.), KnifeEdge(12., 5.)))
-    params = rwp_jax.RWPComputationalParams(max_range_m=19., dx_m=2., dz_m=.25,
+    monkeypatch.setattr(rwp, "create_rwp_model", lambda *args: prop)
+    src = rwp.RWPGaussSourceModel(freq_hz=3e8, height_m=5., beam_width_deg=15.)
+    env = rwp.TroposphereModel(M0=0., slope=0., knife_edges=(KnifeEdge(4., 4.), KnifeEdge(12., 5.)))
+    params = rwp.RWPComputationalParams(max_range_m=19., dx_m=2., dz_m=.25,
                                              reflection_solver="gmres", reflection_tolerance=1e-8)
-    field = rwp_jax.rwp_forward_task(src, env, params)
+    field = rwp.rwp_forward_task(src, env, params)
     u = src.aperture(prop.z_computational_grid())
     expected = prop.compute_with_edges(u, env.knife_edges, reflection_solver="gmres", tolerance=1e-8)
     np.testing.assert_allclose(field.field, expected)

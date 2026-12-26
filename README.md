@@ -19,7 +19,7 @@ python -m pip install ".[environment]"
 ## Radio propagation
 
 ```python
-from pywaveprop.rwp_jax import (
+from pywaveprop.rwp import (
     RWPGaussSourceModel, RWPComputationalParams, TroposphereModel, rwp_forward_task,
 )
 
@@ -47,7 +47,7 @@ loss = field.path_loss()
 See the [migration guide](docs/source/migration.md), [solver limitations](docs/source/propagators.md)
 and [examples](docs/source/notebooks). Run the independent RAM check with
 `python -m pip install ".[test,reference]"` followed by
-`python -m pytest -s tests/pywaveprop_jax/test_ram_comparison.py`.
+`python -m pytest -s tests/propagation/test_ram_comparison.py`.
 
 ## Environment data
 
