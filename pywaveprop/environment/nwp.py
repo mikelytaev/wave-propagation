@@ -13,7 +13,7 @@ transects the parabolic-equation solvers consume:
     bulk = fetch_surface_bulk(BBox(48, 57, 23, 30.5))
     tr = refractivity_transect_from_cube(cube, (26.4, 51.9), (25.6, 53.1),
                                          bulk=bulk)
-    env.M_profile = tr.M_profile()      # ready for rwp_ss_pade
+    env = tr.troposphere()
 
 GFS resolves the troposphere on pressure levels; the evaporation duct in the
 lowest tens of metres over the sea is below that resolution, so

@@ -2,38 +2,52 @@
 
 # PyWaveProp: wave propagation framework for Python 3
 
-## Key features
-
-* Modelling the radio wave propagation over irregular terrain, tropospheric duct and vegetation ([link](https://doi.org/10.1109/RTUWO.2018.8587886))
-* Diffraction over the Earth's surface ([link](https://ieeexplore.ieee.org/abstract/document/8409980))
-* Transparent boundaries modelling via the discrete nonlocal boundary conditions ([link](https://ieeexplore.ieee.org/abstract/document/8409980))
-* Arbitrary operational frequency and transmitting antenna patterns ([link](https://doi.org/10.1109/ICUMT.2018.8631206))
-* Automatic mesh generation ([link](https://doi.org/10.3390/jmse11030496))
-* Automatic artificial parameters fitting: approximation method and order, propagation constant, nonlocal boundary condition parameters, backscattering parameters, maximum propagation angle  ([link](https://doi.org/10.1007/978-3-030-58799-4_22))
-* Arbitrary output result grid
-* Higher-order [discrete](https://doi.org/10.1007/978-3-031-10522-7_3) and semi-discrete propagator approximations: Padé approximation, [rational interpolation](https://doi.org/10.1016/j.jocs.2021.101536), [Numerov scheme](https://doi.org/10.1109/LAWP.2020.3026626), [differential evolution method](https://doi.org/10.1007/978-3-031-08751-6_15)
-* Discrete dispersion relation analysis and its visualization
-* Underwater acoustics: sound propagation over inhomogeneous sound speed profile and irregular bottom ([link](https://doi.org/10.3390/jmse11030496))
-* Multiple knife-edge diffraction problem solver ([link](https://doi.org/10.1109/TAP.2019.2957085))
-* Wavenumber integration method
-* Python wrappers for [PETOOL](https://www.sciencedirect.com/science/article/pii/S0010465511002669) and [RAM](http://staff.washington.edu/dushaw/AcousticsCode/RamMatlabCode.html)
-* Split-step Fourier propagator with sine / cosine / discrete mixed Fourier transforms and the angle-dependent consistent-field impedance condition of Sprouse & Awadallah (2012), and its rank-adaptive generalisation (`pywaveprop.helmholtz_rassf_jax`): cross approximation of the exact wide-angle one-way symbol, range steps up to the output step, classical SSF recovered at rank one
-* Irregular terrain and bathymetry in orthogonal terrain-following coordinates (`terrain_method = 'transform'` in `RWPComputationalParams` / `UWAComputationalParams`; `pywaveprop.helmholtz_tf_jax`): no staircase, rational approximations of any order without an additional angle limit, the discrete nonlocal boundary condition unchanged, a penetrable seabed whose interface follows the bathymetry (`wave-propagation-papers/terrain_transform`)
-* Greene and Claerbout approximations with linear shift map method ([link](https://ieeexplore.ieee.org/abstract/document/8023886))
-* Visualization of the wave fields
-* Real-world environment data: terrain, land cover, bathymetry, Argo sound speed profiles, and NWP-derived tropospheric refractivity (`pywaveprop.environment`)
+PyWaveProp solves two-dimensional Helmholtz propagation problems in the
+troposphere and underwater. Version 3 uses JAX for PE propagation. NumPy,
+SciPy and mpmath support grid selection and coefficient construction.
 
 ## Installation
 
-```
-pip install pywaveprop
+Install from this checkout with Python 3.10 or later.
+
+```bash
+python -m pip install .
+# Optional weather, terrain and ocean data
+python -m pip install ".[environment]"
 ```
 
-Environment data loaders need extra dependencies:
+## Radio propagation
 
+```python
+from pywaveprop.rwp_jax import (
+    RWPGaussSourceModel, RWPComputationalParams, TroposphereModel, rwp_forward_task,
+)
+
+src = RWPGaussSourceModel(freq_hz=300e6, height_m=20, beam_width_deg=10)
+params = RWPComputationalParams(max_range_m=2000, dx_m=20, dz_m=1)
+field = rwp_forward_task(src, TroposphereModel(), params)
+loss = field.path_loss()
 ```
-pip install "pywaveprop[environment]"
-```
+
+## Choosing a solver
+
+- The rational finite-difference solver supports Padé and rational interpolation,
+  transparent boundaries, layered underwater media, range-dependent profiles,
+  irregular terrain, vegetation and rough sea surfaces.
+- [Knife-edge diffraction](docs/source/knife_edge.rst) supports multiple screens
+  with experimental reflected sweeps or a matrix-free JAX GMRES solve
+  (`reflection_solver="gmres"`). Compare JAX PE against the included
+  `pywaveprop.kediffraction.KnifeEdgeDiffractionCalculator` reference in the
+  [one-, two- and five-screen examples](docs/source/notebooks/knife_edges.ipynb).
+- Set `params.terrain_method = "transform"` for terrain-following coordinates
+  or a penetrable, variable-depth seabed with one water and one bottom layer.
+- Radio propagation also supports split-step Fourier (`ssf`), rank-adaptive
+  Fourier (`rassf`) and wavelets (`ssw`) via `params.approx_method`.
+
+See the [migration guide](docs/source/migration.rst), [solver limitations](docs/source/propagators.rst)
+and [examples](docs/source/notebooks). Run the independent RAM check with
+`python -m pip install ".[test,reference]"` followed by
+`python -m pytest -s tests/pywaveprop_jax/test_ram_comparison.py`.
 
 ## Environment data
 
@@ -53,7 +67,7 @@ bulk = fetch_surface_bulk(bbox)                     # SST, 2 m T/RH, 10 m wind
 tr = refractivity_transect_from_cube(cube, (26.40, 51.90), (25.60, 53.10),
                                      bulk=bulk, z_top=1200.0)
 
-env.M_profile = tr.M_profile()                      # rwp.environment.Troposphere
+env = tr.troposphere()
 ```
 
 GFS comes from the NOMADS subsetter for recent cycles and from the AWS Open Data

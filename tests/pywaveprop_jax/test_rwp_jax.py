@@ -559,22 +559,9 @@ class TestRWPvsAnalytical(unittest.TestCase):
         jax_field = rwp_forward_task(src_jax, env_jax, params)
 
         # --- TwoRayModel (analytical reference) ---
-        from pywaveprop.rwp.tworay import TwoRayModel
-        from pywaveprop.rwp.antennas import GaussAntenna
-        from pywaveprop.rwp.environment import Troposphere, Terrain, PerfectlyElectricConducting
+        from pywaveprop.utils.tworay import TwoRayModel
 
-        antenna = GaussAntenna(
-            freq_hz=freq_hz,
-            height=height_m,
-            beam_width=beam_width_deg,
-            elevation_angle=0.0,
-            polarz='H',
-        )
-        env_old = Troposphere(flat=True)
-        env_old.terrain = Terrain(ground_material=PerfectlyElectricConducting())
-        env_old.z_max = max_height_m
-
-        trm = TwoRayModel(src=antenna, env=env_old)
+        trm = TwoRayModel(src_jax)
         trm_field = trm.calculate(np.asarray(jax_field.x_grid), np.asarray(jax_field.z_grid))
 
         # Compare at receiver height = source height, far from source
@@ -709,7 +696,7 @@ class TestBrewsterAngleNLBC(unittest.TestCase):
     def _build_brewster_scenario(*, height_m=15.0, beam_width_deg=4.0, freq_hz=3e9):
         """Build a (src, env, params) triple for a V-polarized beam tilted
         at the Brewster angle of an eps_r=3 ground."""
-        from pywaveprop.propagators._utils import brewster_angle
+        from pywaveprop.utils.reflection import brewster_angle
 
         ground = GroundMaterial(eps=3, sigma=0)
         b_angle = brewster_angle(1, ground.complex_permittivity(freq_hz)).real
@@ -737,7 +724,7 @@ class TestBrewsterAngleNLBC(unittest.TestCase):
     def test_brewster_angle_value(self):
         """Brewster angle for eps_r = 3 ground is exactly 60 deg from the
         surface normal (arctan(sqrt(3)))."""
-        from pywaveprop.propagators._utils import brewster_angle
+        from pywaveprop.utils.reflection import brewster_angle
         ground = GroundMaterial(eps=3, sigma=0)
         b_angle = brewster_angle(1, ground.complex_permittivity(300e6)).real
         self.assertAlmostEqual(b_angle, 60.0, delta=1e-6)
@@ -745,7 +732,7 @@ class TestBrewsterAngleNLBC(unittest.TestCase):
     def test_v_pol_reflection_vanishes_at_brewster(self):
         """The Fresnel reflection coefficient must vanish for V-polarization
         at the Brewster angle and stay non-zero for H-polarization."""
-        from pywaveprop.propagators._utils import reflection_coef, brewster_angle
+        from pywaveprop.utils.reflection import reflection_coef, brewster_angle
         eps = 3.0 + 0j
         b_angle = brewster_angle(1, eps).real
         r_v = reflection_coef(1, eps, b_angle, 'V')
@@ -856,9 +843,7 @@ class TestBrewsterAngleNLBC(unittest.TestCase):
         TwoRayModel on a horizontal slice near the beam path (z ≈ h).
         For V-pol at the Brewster angle both models agree: reflection is
         suppressed so the field is dominated by the direct ray."""
-        from pywaveprop.rwp.tworay import TwoRayModel
-        from pywaveprop.rwp.antennas import GaussAntenna
-        from pywaveprop.rwp.environment import Troposphere, Terrain, CustomMaterial
+        from pywaveprop.utils.tworay import TwoRayModel
 
         src, env, params = self._build_brewster_scenario(height_m=15.0)
         params.x_output_points = 300
@@ -872,17 +857,7 @@ class TestBrewsterAngleNLBC(unittest.TestCase):
         jax_arr = np.asarray(jax_field.field[:n_x, :n_z])
 
         # --- TwoRayModel reference ---
-        legacy_env = Troposphere(flat=True)
-        legacy_env.z_max = params.max_height_m
-        legacy_env.terrain = Terrain(ground_material=CustomMaterial(eps=3, sigma=0))
-        legacy_antenna = GaussAntenna(
-            freq_hz=src.freq_hz,
-            height=src.height_m,
-            beam_width=src.beam_width_deg,
-            elevation_angle=src.elevation_angle_deg,  # same sign convention
-            polarz='V',
-        )
-        trm = TwoRayModel(src=legacy_antenna, env=legacy_env)
+        trm = TwoRayModel(src, env.ground_material)
         trm_x = np.maximum(jax_x[:n_x], 1.0)
         trm_z = np.maximum(jax_z[:n_z], 1e-3)
         trm_arr = trm.calculate(trm_x, trm_z)
@@ -948,7 +923,7 @@ def _flat_ground_spectral_reference(src, env, x_grid, z_grid):
     reflected with R(|k_z|) (Fresnel times the roughness factor about the mean
     level z = 0, RoughSeaSurface.mean_level_reflection). Returns the PE envelope
     u = psi exp(-i k x)."""
-    from pywaveprop.propagators._utils import reflection_coef
+    from pywaveprop.utils.reflection import reflection_coef
     k = 2 * np.pi * src.freq_hz / float(env.wave_speed_profile(0.0))
     k0 = 2 * np.pi * src.freq_hz / 3e8
     n = 2 ** 16
@@ -1164,7 +1139,7 @@ class TestRoughSeaNLBC(unittest.TestCase):
     def test_shifted_reflection_is_mean_level_reflection_at_real_angles(self):
         """At real grazing angles the BC reflection coefficient is the rough-surface
         one about the mean level, re-referenced to the plane z0."""
-        from pywaveprop.propagators._utils import reflection_coef
+        from pywaveprop.utils.reflection import reflection_coef
         rough = RoughSeaSurface(0.3)
         eps = self.SEA.complex_permittivity(3e9)
         k = 2 * np.pi * 3e9 / 3e8
@@ -1184,7 +1159,7 @@ class TestRoughSeaNLBC(unittest.TestCase):
         self.assertLess(z0, src.height_m)
         self.assertAlmostEqual(float(model.z_computational_grid()[0]), z0)
         # |R| <= 1 on the contour loop at z0 and > 1 somewhere below it
-        from pywaveprop.propagators._utils import reflection_coef
+        from pywaveprop.utils.reflection import reflection_coef
         eps = self.SEA.complex_permittivity(src.freq_hz)
         k = 2 * np.pi * src.freq_hz / float(env.wave_speed_profile(z0))
         smooth = lambda th: reflection_coef(1, eps, 90 - th, 'H')
@@ -1236,7 +1211,7 @@ class TestRoughSeaNLBC(unittest.TestCase):
         the boundary below the real k_z axis (arg ~ -60 deg). The fit must follow
         the continued Miller-Brown coefficient there, or spurious slowly decaying
         modes appear."""
-        from pywaveprop.propagators._utils import reflection_coef
+        from pywaveprop.utils.reflection import reflection_coef
         src = RWPGaussSourceModel(freq_hz=3e9, height_m=20.0, beam_width_deg=2.0, polarization='H')
         env = TroposphereModel(ground_material=self.SEA, sea_roughness=RoughSeaSurface.from_wind_speed(10))
         params = RWPComputationalParams(max_range_m=3000, max_height_m=100, x_output_points=100, z_output_points=100)
@@ -1305,7 +1280,7 @@ class TestRoughSeaNLBC(unittest.TestCase):
         self.assertGreater(err, 0.2)
 
     def _smooth_sea(self, pol, freq_hz=3e9):
-        from pywaveprop.propagators._utils import reflection_coef
+        from pywaveprop.utils.reflection import reflection_coef
         eps = self.SEA.complex_permittivity(freq_hz)
         return lambda th: reflection_coef(1, eps, 90 - th, pol)
 

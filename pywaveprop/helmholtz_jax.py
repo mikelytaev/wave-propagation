@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import partial
 
 from jax import tree_util
 import jax
@@ -9,7 +10,7 @@ from jax import numpy as jnp
 from pywaveprop.grid_optimizer import get_optimal_grid, get_last_ratinterp_xi_bounds
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
 from pywaveprop.jax_utils import bessel_ratio_4th_order, sqr_eq
-from pywaveprop.propagators._utils import pade_propagator_coefs, ratinterp_propagator_coefs
+from pywaveprop.utils.approximation import pade_propagator_coefs, ratinterp_propagator_coefs
 from pywaveprop.transforms.fcc_fourier import FCCAdaptiveFourier
 import numpy as np
 import cmath as cm
@@ -29,7 +30,7 @@ class RegularGrid:
         return a_i, b_i
 
     def array_grid(self, a_i, b_i):
-        return jnp.arange(max(a_i, 0), min(b_i, self.n)) * self.dx
+        return self.start + jnp.arange(max(a_i, 0), min(b_i, self.n)) * self.dx
 
     def __eq__(self, other):
         return isinstance(other, type(self)) and ((self.start, self.dx, self.n) == (other.start, other.dx, other.n))
@@ -68,9 +69,13 @@ class AbstractWaveSpeedModel:
         pass
 
     def __add__(self, other):
+        if getattr(self, "ranges", None) is not None or getattr(other, "ranges", None) is not None:
+            raise NotImplementedError("Combine range-dependent values before constructing a profile")
         return SumWaveSpeedModel(self, other)
 
     def __mul__(self, other):
+        if getattr(self, "ranges", None) is not None:
+            raise NotImplementedError("Scale range-dependent values before constructing a profile")
         return MultWaveSpeedModel(self, other)
 
 
@@ -291,7 +296,7 @@ tree_util.register_pytree_node(EOFWaveSpeedModel,
                                EOFWaveSpeedModel._tree_unflatten)
 
 
-class AbstractRhoModel:
+class AbstractRhoModel(AbstractWaveSpeedModel):
 
     def __call__(self, z):
         pass
@@ -317,13 +322,85 @@ class StaircaseRhoModel(AbstractRhoModel):
         return cls(heights=dynamic[0], vals=dynamic[1])
 
 
+def interpolate_columns(x, ranges, columns):
+    """Interpolate sampled depth profiles in range, holding endpoints constant."""
+    if len(ranges) == 1:
+        return columns[0]
+    k = jnp.clip(jnp.searchsorted(ranges, x, side="right") - 1, 0, len(ranges) - 2)
+    # Several layers may contribute the same final knot to the common axis.
+    width = ranges[k + 1] - ranges[k]
+    fraction = jnp.clip((x - ranges[k]) / jnp.where(width == 0, 1., width), 0., 1.)
+    return (1 - fraction) * columns[k] + fraction * columns[k + 1]
+
+
+@tree_util.register_dataclass
+@dataclass
+class RangeDependentProfile(AbstractWaveSpeedModel):
+    """Speed or density sampled on increasing range and depth axes (metres)."""
+    x_grid_m: jax.Array
+    z_grid_m: jax.Array
+    values: jax.Array
+
+    def __post_init__(self):
+        self.x_grid_m = jnp.asarray(self.x_grid_m)
+        self.z_grid_m = jnp.asarray(self.z_grid_m)
+        self.values = jnp.asarray(self.values)
+        if not self.x_grid_m.size or not self.z_grid_m.size:
+            raise ValueError("The range and depth axes cannot be empty")
+        if self.values.shape != (len(self.x_grid_m), len(self.z_grid_m)):
+            raise ValueError("values must have shape (number of ranges, number of depths)")
+
+    @property
+    def ranges(self):
+        return self.x_grid_m
+
+    def at_range(self, x, z):
+        return jnp.interp(z, self.z_grid_m, interpolate_columns(x, self.ranges, self.values))
+
+    def __call__(self, z):
+        return self.at_range(0., z)
+
+    def columns_on_regular_grid(self, grid):
+        return jax.vmap(lambda x: self.at_range(x, grid.array_grid(0, grid.n)))(self.ranges)
+
+
+@dataclass(frozen=True)
+class RobinBC:
+    """Local condition a*u + b*du/dz = c, with z increasing along the grid."""
+    a: complex = 1.
+    b: complex = 0.
+    c: complex = 0.
+
+    def row(self, dz, upper=False):
+        if self.a == self.b == 0:
+            raise ValueError("a and b cannot both be zero")
+        slope = self.b / dz
+        if upper:
+            return -slope, self.a + slope, self.c
+        return self.a - slope, slope, self.c
+
+
+@dataclass(frozen=True)
+class KnifeEdge:
+    """Opaque screen at range x_m spanning z_min_m through z_max_m."""
+    x_m: float
+    z_max_m: float
+    z_min_m: float = 0.
+
+
 class RationalHelmholtzPropagator:
+    """Cartesian rational finite differences for the 2-D Helmholtz equation.
+
+    Use create for automatic mesh selection. On a fixed grid choose z_order
+    2 or 4, explicit factor pairs (coefs), inverse Z-transform contour
+    radius and tolerance, or precomputed boundary coefficient arrays.
+    """
 
     @classmethod
     def create(cls, freq_hz: float, wave_speed, kz_max, k_bounds, precision, mesh_params: HelmholtzMeshParams2D,
                rho=None, lower_terrain=None, upper_terrain=None, lower_refl_coef_func=None,
                rational_approx_order=(7, 8), approx_method='pade', lower_layer=None,
-               lower_impedance_alpha=None, impedance_closure='compact'):
+               lower_impedance_alpha=None, impedance_closure='compact', lower_bc=None, upper_bc=None):
         """``lower_impedance_alpha`` imposes the Leontovich condition ``du/dz + alpha u = 0``
         on the ground node of every column (the bottom row without terrain) instead of the
         Dirichlet row; it is the ground condition of the staircase over a finite-permittivity
@@ -426,7 +503,7 @@ class RationalHelmholtzPropagator:
             xi_bounds=xi_bounds_best,
             lower_layer=lower_layer,
             lower_impedance_alpha=lower_impedance_alpha,
-            impedance_closure=impedance_closure,
+            impedance_closure=impedance_closure, lower_bc=lower_bc, upper_bc=upper_bc,
         )
 
     def __init__(self, order: tuple[int, int], beta: float, dx_m: float, dz_m: float, x_n: int, z_n: int,
@@ -434,7 +511,12 @@ class RationalHelmholtzPropagator:
                  rho=None, lower_terrain=None, upper_terrain=None, coefs=None, lower_nlbc_coefs=None, upper_nlbc_coefs=None,
                  lower_refl_coef_func=None, has_lower_nlbc: bool = False,
                  approx_method='pade', xi_bounds=None, lower_layer=None, z_offset_m: float = 0.0,
-                 lower_impedance_alpha=None, impedance_closure='compact'):
+                 lower_impedance_alpha=None, impedance_closure='compact', lower_bc=None, upper_bc=None,
+                 z_order=4, inv_z_transform_tau=None, inv_z_transform_rtol=None):
+        if lower_bc is not None and (lower_impedance_alpha is not None or lower_refl_coef_func is not None
+                                     or has_lower_nlbc or lower_terrain is not None):
+            raise ValueError("local lower_bc requires a flat boundary without reflection or impedance options")
+        self.local_lower_bc, self.local_upper_bc = lower_bc, upper_bc
         if lower_impedance_alpha is not None:
             if impedance_closure not in ('compact', 'mirror'):
                 raise ValueError("impedance_closure must be 'compact' or 'mirror'")
@@ -474,8 +556,16 @@ class RationalHelmholtzPropagator:
             self.coefs = jnp.array(a, dtype=complex)
             self.coefs_t = a
         self.freq_hz = freq_hz
-        self.alpha = 1 / 12
-        self.inv_z_transform_tau = 10 ** (3 / self.x_n)
+        if z_order not in (2, 4):
+            raise ValueError("z_order must be 2 or 4")
+        if inv_z_transform_tau is not None and inv_z_transform_tau <= 1:
+            raise ValueError("inverse Z-transform contour radius must exceed one")
+        if inv_z_transform_rtol is not None and inv_z_transform_rtol <= 0:
+            raise ValueError("inverse Z-transform tolerance must be positive")
+        self.z_order = z_order
+        self.alpha = 1 / 12 if z_order == 4 else 0.
+        self.inv_z_transform_tau = inv_z_transform_tau or 10 ** (3 / self.x_n)
+        self.inv_z_transform_rtol = inv_z_transform_rtol
         self.wave_speed = wave_speed
         self.rho = rho
         self.lower_terrain = lower_terrain
@@ -492,6 +582,8 @@ class RationalHelmholtzPropagator:
         # beta_param is the exterior het value at the upper boundary, adjusted
         # for the linear slope: beta = het[-1] - gamma*z_max.
         beta_nlbc = self.het[-1] - gamma * (self.z_n - 1) * self.dz_m
+        if upper_bc is not None:
+            upper_nlbc_coefs = jnp.zeros((1, max(order), max(order)), dtype=complex)
         self.upper_nlbc_coefs = upper_nlbc_coefs if upper_nlbc_coefs is not None else self._calc_upper_nlbc(beta_nlbc, gamma)
 
         # ``lower_nlbc_coefs`` alone does not switch the lower NLBC on: the pytree
@@ -518,6 +610,18 @@ class RationalHelmholtzPropagator:
         k_arr = 2 * jnp.pi * self.freq_hz / c_arr
         self.het = jnp.array(k_arr ** 2 / self.beta ** 2 - 1.0, dtype=complex)
 
+        self.ranges = getattr(self.wave_speed, "ranges", None)
+        if self.ranges is not None:
+            if self.z_offset_m:
+                raise ValueError("range profiles require a zero vertical offset")
+            grid = RegularGrid(start=0, dx=self.dz_m, n=self.z_n)
+            speeds = self.wave_speed.columns_on_regular_grid(grid)
+            self.het_cols = (2 * jnp.pi * self.freq_hz / (speeds * self.beta))**2 - 1
+        self.rho_ranges = getattr(self.rho, "ranges", None)
+        if self.rho_ranges is not None:
+            self.rho_columns = tuple(self.rho.columns_on_regular_grid(RegularGrid(start, self.dz_m, n))
+                                     for start, n in [(0., self.z_n), (.5*self.dz_m, self.z_n-2),
+                                                      (1.5*self.dz_m, self.z_n-2)])
         if self.rho is not None:
             self.rho_v = self.rho.on_regular_grid(RegularGrid(start=0, dx=self.dz_m, n=self.z_n))
             self.rho_v_min = self.rho.on_regular_grid(RegularGrid(start=self.dz_m / 2, dx=self.dz_m, n=self.z_n - 2))
@@ -562,12 +666,14 @@ class RationalHelmholtzPropagator:
 
     def het_row(self, i):
         """Heterogeneity profile at range step ``i`` (includes the lower layer)."""
+        het = (self.het if self.ranges is None else
+               interpolate_columns(i * self.dx_m, self.ranges, self.het_cols))
         if self.lower_layer is None:
-            return self.het
+            return het
         z = self._z_indices
         lo = self.lower_terrain_idx[i]
         inside = (z >= lo) & (z < lo + self.layer_idx[i])
-        return self.het + self.layer_delta_het * inside
+        return het + self.layer_delta_het * inside
 
     @property
     def lower_terrain_mask(self):
@@ -590,6 +696,10 @@ class RationalHelmholtzPropagator:
         dynamic = (self.wave_speed, self.rho, self.lower_terrain, self.upper_terrain,
                    self.lower_nlbc_coefs, self.upper_nlbc_coefs, self.lower_layer)
         static = {
+            'z_order': self.z_order,
+            'inv_z_transform_tau': self.inv_z_transform_tau,
+            'inv_z_transform_rtol': self.inv_z_transform_rtol,
+            'lower_bc': self.local_lower_bc, 'upper_bc': self.local_upper_bc,
             'order': self.order,
             'beta': self.beta,
             'dx_m': self.dx_m,
@@ -676,7 +786,7 @@ class RationalHelmholtzPropagator:
     def _calc_upper_nlbc(self, beta, gamma=0.0):
         """Upper transparent NLBC, optionally with linear refractive-index slope."""
         if abs(gamma) < 10 * jnp.finfo(complex).eps:
-            inv_z_transform_rtol = 1e-7
+            inv_z_transform_rtol = self.inv_z_transform_rtol or 1e-7
 
             def diff_eq_solution_ratio(s):
                 a_m1 = 1 - self.alpha * (self.beta * self.dz_m) ** 2 * (s - beta)
@@ -685,7 +795,7 @@ class RationalHelmholtzPropagator:
                 mu = sqr_eq(a_1, c, a_m1)
                 return 1 / mu
         else:
-            inv_z_transform_rtol = 1e-11
+            inv_z_transform_rtol = self.inv_z_transform_rtol or 1e-11
             b = self.alpha * gamma * self.dz_m * (self.beta * self.dz_m) ** 2
             d = gamma * self.dz_m * (self.beta * self.dz_m) ** 2 - 2 * b
 
@@ -762,7 +872,7 @@ class RationalHelmholtzPropagator:
         """
         # The ratio below is python-only (cmath plus an arbitrary reflection
         # coefficient function) and cannot be traced through jax.jit.
-        inv_z_transform_rtol = self.lower_nlbc_rtol
+        inv_z_transform_rtol = self.inv_z_transform_rtol or self.lower_nlbc_rtol
         # Physical wavenumber at the boundary: k[0] = beta_ref * sqrt(1 + het[0]).
         # The Fresnel reflection coefficient requires the physical grazing angle,
         # not the angle in the beta-parameterized reference medium.
@@ -846,22 +956,23 @@ class RationalHelmholtzPropagator:
         return diag, upper, lower, rhs
 
     @jax.jit
-    def _Crank_Nikolson_propagate_rho_4th_order(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0)):
-        alpha_m = self.alpha * self.rho_v[1:-1]
+    def _Crank_Nikolson_propagate_rho_4th_order(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0), density=None):
+        rho_v, rho_v_min, rho_v_pls = density
+        alpha_m = self.alpha * rho_v[1:-1]
         tau2 = (self.beta * self.dz_m) ** 2
 
-        c_a_left = 1 / self.rho_v_min * (alpha_m * tau2 + a * self.rho_v[1:-1:] + a * alpha_m * tau2 * het[:-2:])
-        c_a_right = 1 / self.rho_v_pls * (alpha_m * tau2 + a * self.rho_v[1:-1:] + a * alpha_m * tau2 * het[2::])
-        c_b_left = 1 / self.rho_v_min * (alpha_m * tau2 + b * self.rho_v[1:-1:] + b * alpha_m * tau2 * het[:-2:])
-        c_b_right = 1 / self.rho_v_pls * (alpha_m * tau2 + b * self.rho_v[1:-1:] + b * alpha_m * tau2 * het[2::])
+        c_a_left = 1 / rho_v_min * (alpha_m * tau2 + a * rho_v[1:-1:] + a * alpha_m * tau2 * het[:-2:])
+        c_a_right = 1 / rho_v_pls * (alpha_m * tau2 + a * rho_v[1:-1:] + a * alpha_m * tau2 * het[2::])
+        c_b_left = 1 / rho_v_min * (alpha_m * tau2 + b * rho_v[1:-1:] + b * alpha_m * tau2 * het[:-2:])
+        c_b_right = 1 / rho_v_pls * (alpha_m * tau2 + b * rho_v[1:-1:] + b * alpha_m * tau2 * het[2::])
 
-        het_mid2 = 1 / self.rho_v_pls + 1 / self.rho_v_min
+        het_mid2 = 1 / rho_v_pls + 1 / rho_v_min
 
         d_a = tau2 * (1 - alpha_m * het_mid2) - a * het_mid2 * \
-              self.rho_v[1:-1:] + a * tau2 * het[1:-1:] - a * alpha_m * tau2 * het[1:-1:] * het_mid2
+              rho_v[1:-1:] + a * tau2 * het[1:-1:] - a * alpha_m * tau2 * het[1:-1:] * het_mid2
 
         d_b = tau2 * (1 - alpha_m * het_mid2) - b * het_mid2 * \
-              self.rho_v[1:-1:] + b * tau2 * het[1:-1:] - b * alpha_m * tau2 * het[1:-1:] * het_mid2
+              rho_v[1:-1:] + b * tau2 * het[1:-1:] - b * alpha_m * tau2 * het[1:-1:] * het_mid2
 
         rhs = jnp.concatenate((jnp.array([0.0]), d_a, jnp.array([0.0]))) * initial
         rhs = rhs.at[1::].add(jnp.concatenate((c_a_left, jnp.array([0.0]))) * initial[:-1:])
@@ -878,15 +989,19 @@ class RationalHelmholtzPropagator:
         return res.value
 
     @jax.jit
-    def _Crank_Nikolson_propagate(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0), ground_idx=None):
-        return jax.lax.cond(
-            self.rho is None,
-            lambda: self._Crank_Nikolson_propagate_no_rho_4th_order(a, b, initial, het, lower_bound, upper_bound, ground_idx),
-            lambda: self._Crank_Nikolson_propagate_rho_4th_order(a, b, initial, het, lower_bound, upper_bound)
-        )
+    def _Crank_Nikolson_propagate(self, a, b, initial, het, lower_bound=(1, 0, 0), upper_bound=(0, 1, 0), ground_idx=None, density=None):
+        if self.local_upper_bc is not None:
+            upper_bound = self.local_upper_bc.row(self.dz_m, upper=True)
+        if self.local_lower_bc is not None:
+            lower_bound = self.local_lower_bc.row(self.dz_m)
+        if self.rho is None:
+            return self._Crank_Nikolson_propagate_no_rho_4th_order(
+                a, b, initial, het, lower_bound, upper_bound, ground_idx)
+        return self._Crank_Nikolson_propagate_rho_4th_order(
+            a, b, initial, het, lower_bound, upper_bound, density)
 
     @jax.jit
-    def _step(self, initial, upper_convolution, lower_convolution, het, ground_idx=None):
+    def _step(self, initial, upper_convolution, lower_convolution, het, ground_idx=None, density=None):
         upper_field = jnp.zeros(len(self.coefs), dtype=complex)
         lower_field = jnp.zeros(len(self.coefs), dtype=complex)
 
@@ -901,7 +1016,7 @@ class RationalHelmholtzPropagator:
                                lower_convolution[i] + self.lower_nlbc_coefs[0, i] @ lower_field)
                 y1 = self._Crank_Nikolson_propagate(self.coefs[i][0], self.coefs[i][1], y0, het,
                                                     lower_bound=lower_bound, upper_bound=upper_bound,
-                                                    ground_idx=ground_idx)
+                                                    ground_idx=ground_idx, density=density)
                 lower_field = lower_field.at[i].set(y1[0])
                 upper_field = upper_field.at[i].set(y1[-1])
                 return y1, lower_field, upper_field
@@ -912,7 +1027,7 @@ class RationalHelmholtzPropagator:
                                -self.upper_nlbc_coefs[0, i, i],
                                upper_convolution[i] + self.upper_nlbc_coefs[0, i] @ upper_field)
                 y1 = self._Crank_Nikolson_propagate(self.coefs[i][0], self.coefs[i][1], y0, het,
-                                                    upper_bound=upper_bound, ground_idx=ground_idx)
+                                                    upper_bound=upper_bound, ground_idx=ground_idx, density=density)
                 upper_field = upper_field.at[i].set(y1[-1])
                 return y1, lower_field, upper_field
 
@@ -934,35 +1049,147 @@ class RationalHelmholtzPropagator:
 
     @jax.jit
     def compute(self, initial):
+        """Forward complex envelope. Multiply by exp(i*beta*x) for carrier phase."""
         self._prepare_het_arrays()
+        return self._march(initial)[0]
 
-        results = jnp.empty(shape=(self.x_n // self.x_grid_scale + 1, (self.z_n - 1) // self.z_grid_scale + 1), dtype=complex)
+    def compute_with_edges(self, initial, edges, *, reflections=0, tolerance=0.,
+                           reflection_solver="sweeps", gmres_restart=80, gmres_maxiter=2,
+                           return_residual=False):
+        """March through thin screens snapped to the nearest computational range.
+
+        With reflection_solver="sweeps", each sweep adds one reflection.
+        A positive tolerance stops at this relative incremental field norm.
+        Use fixed sweeps (tolerance zero) for automatic differentiation.
+
+        With reflection_solver="gmres", leave reflections at zero. Solve
+        for all reflected sources to relative residual tolerance (default
+        1e-7). Each of gmres_maxiter cycles uses up to gmres_restart steps.
+        Set return_residual to get (field, relative residual). Failure raises
+        RuntimeError in eager execution and produces a NaN field under JIT.
+        """
+        if reflection_solver not in ("sweeps", "gmres"):
+            raise ValueError("reflection_solver must be 'sweeps' or 'gmres'")
+        if reflections < 0 or tolerance < 0 or not fm.isfinite(tolerance):
+            raise ValueError("reflections and tolerance must be nonnegative and finite")
+        if reflection_solver == "gmres":
+            if reflections:
+                raise ValueError("Leave reflections at zero when using GMRES")
+            if any(not isinstance(v, (int, np.integer)) or v < 1 for v in (gmres_restart, gmres_maxiter)):
+                raise ValueError("gmres_restart and gmres_maxiter must be positive integers")
+        elif return_residual:
+            raise ValueError("return_residual requires GMRES")
+        if not edges:
+            field = self.compute(initial)
+            return (field, jnp.asarray(0.)) if return_residual else field
+        if any(bc is not None and bc.c != 0 for bc in (self.local_lower_bc, self.local_upper_bc)):
+            raise ValueError("Screen propagation requires homogeneous boundaries")
+        rows = [round(edge.x_m / self.dx_m) for edge in edges]
+        if len(set(rows)) != len(rows) or not all(0 < i < self.x_n - 1 for i in rows):
+            raise ValueError("Screens require distinct interior range nodes")
+        z = self.z_computational_grid()
+        masks = jnp.stack([(z >= e.z_min_m) & (z <= e.z_max_m) for e in edges])
+        if any(e.z_min_m > e.z_max_m for e in edges):
+            raise ValueError("Invalid screen height interval")
+        screens = (jnp.asarray(rows), masks)
+        sources = jnp.zeros(masks.shape, dtype=complex)
+        self._prepare_het_arrays()
+        total, sources = self._march(initial, screens, sources)
+        if reflection_solver == "gmres":
+            tol = tolerance or 1e-7
+            reflected, residual = self._gmres_reflections(screens, sources, tol, gmres_restart, gmres_maxiter)
+            converged = residual <= tol
+            if not isinstance(converged, jax.core.Tracer) and not converged:
+                raise RuntimeError(f"GMRES reflection solve failed: relative residual {residual:.3g}, "
+                                   f"target {tol:.3g}")
+            field = jnp.where(converged, total + reflected, jnp.nan)
+            return (field, residual) if return_residual else field
+
+        for bounce in range(reflections):
+            field, sources = self._march(jnp.zeros_like(initial), screens, sources,
+                                          reverse=bounce % 2 == 0)
+            total = total + field
+            if tolerance and jnp.linalg.norm(field) <= tolerance * jnp.linalg.norm(total):
+                break
+        return total
+
+    @partial(jax.jit, static_argnames=("restart", "maxiter"))
+    def _gmres_reflections(self, screens, first, tol, restart, maxiter):
+        # T maps backward screen sources to the next backward sources.
+        # Only the final round trip needs to retain the two output fields.
+        zero = jnp.zeros(self.z_n, dtype=complex)
+
+        def round_trip(sources):
+            backward, forward_sources = self._march(zero, screens, sources, reverse=True)
+            forward, returned = self._march(zero, screens, forward_sources)
+            return backward + forward, returned
+
+        def system(sources):
+            return sources - round_trip(sources)[1]
+
+        sources, _ = jax.scipy.sparse.linalg.gmres(
+            system, first, tol=tol, restart=restart, maxiter=maxiter, solve_method="incremental")
+        field, returned = round_trip(sources)
+        # Reuse the final march to check the true residual of (I - T)s = b.
+        norm = jnp.linalg.norm(first)
+        residual = jnp.linalg.norm(sources - returned - first) / jnp.where(norm > 0, norm, 1.)
+        return field, residual
+
+    def _march(self, initial, screens=None, sources=None, reverse=False):
+        initial = jnp.asarray(initial, dtype=complex)
+        if initial.shape != (self.z_n,):
+            raise ValueError("Sample the initial aperture on z_computational_grid()")
+        start = self.x_n - 1 if reverse else 0
+        scattered = None if screens is None else jnp.zeros_like(sources)
+
+        results = jnp.zeros((len(self.x_output_grid()), len(self.z_output_grid())), dtype=complex)
         results = results.at[0, :].set(initial[::self.z_grid_scale])
 
-        def body_fun(i, val):
-            y0, res, lower_field, upper_field = val
-            upper_convolution = self._convolution(self.upper_nlbc_coefs, upper_field, i)
+        def body_fun(step, val):
+            i = start - step if reverse else step
+            y0, res, lower_field, upper_field, reflected = val
+            upper_convolution = (self._convolution(self.upper_nlbc_coefs, upper_field, step)
+                                 if self.local_upper_bc is None else jnp.zeros(max(self.order), complex))
             if self.has_lower_nlbc:
-                lower_convolution = self._convolution(self.lower_nlbc_coefs, lower_field, i)
+                lower_convolution = self._convolution(self.lower_nlbc_coefs, lower_field, step)
             else:
                 lower_convolution = jnp.zeros(max(self.order), dtype=complex)
             # the staircase over an impedance ground: its condition sits on the ground node of the column
             ground_idx = self.lower_terrain_idx[i] if self.lower_impedance is not None else None
+            density = None
+            if self.rho is not None:
+                density = (self.rho_v, self.rho_v_min, self.rho_v_pls)
+                if self.rho_ranges is not None:
+                    density = tuple(interpolate_columns(i * self.dx_m, self.rho_ranges, cols)
+                                    for cols in self.rho_columns)
             y1, lower_field_i, upper_field_i = self._step(y0, upper_convolution, lower_convolution,
-                                                          self.het_row(i), ground_idx)
+                                                          self.het_row(i), ground_idx, density)
             y1 = y1 * self.terrain_mask_row(i)
-            res = jax.lax.cond(i % self.x_grid_scale == 0, lambda: res.at[i // self.x_grid_scale, :].set(y1[::self.z_grid_scale]), lambda: res)
-            upper_field = upper_field.at[i].set(upper_field_i)
-            lower_field = lower_field.at[i].set(lower_field_i)
-            return y1, res, lower_field, upper_field
+            output = y1
+            if screens is not None:
+                rows, masks = screens
+                active = (rows[:, None] == i) & masks
+                # Convert incident amplitudes between exp(+i beta x) and
+                # exp(-i beta x) frames at the screen, with PEC reflection -1.
+                phase = jnp.exp((-2j if reverse else 2j) * self.beta * self.dx_m * i)
+                reflected = jnp.where(active, -phase * y1, reflected)
+                blocked = jnp.any(active, axis=0)
+                output = jnp.where(blocked, 0., y1)
+                y1 = output + jnp.sum(jnp.where(active, sources, 0.), axis=0)
+                if reverse:
+                    output = phase * output
+            res = jax.lax.cond(i % self.x_grid_scale == 0, lambda: res.at[i // self.x_grid_scale, :].set(output[::self.z_grid_scale]), lambda: res)
+            upper_field = upper_field.at[step].set(upper_field_i)
+            lower_field = lower_field.at[step].set(lower_field_i)
+            return y1, res, lower_field, upper_field, reflected
 
         zeros_field = jnp.zeros(shape=(round(self.x_n), max(self.order)), dtype=complex)
-        _, results, _, _ = jax.lax.fori_loop(
+        _, results, _, _, scattered = jax.lax.fori_loop(
             1, self.x_n, body_fun,
-            (initial, results, zeros_field, zeros_field),
+            (initial, results, zeros_field, zeros_field, scattered),
         )
 
-        return results
+        return results, scattered
 
 
 tree_util.register_pytree_node(RationalHelmholtzPropagator,

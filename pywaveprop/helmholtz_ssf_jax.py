@@ -48,7 +48,7 @@ from jax import tree_util
 jax.config.update("jax_enable_x64", True)
 
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
-from pywaveprop.helmholtz_jax import RegularGrid, LowerLayerModel
+from pywaveprop.helmholtz_jax import RegularGrid, LowerLayerModel, interpolate_columns
 
 
 def impedance_alpha(k0: float, eps_complex: complex, polarization: str) -> complex:
@@ -429,7 +429,7 @@ class SSFHelmholtzPropagator:
         self._n_ext = 2 * n
         z_grid = RegularGrid(start=0, dx=self.dz_m, n=self.z_n)
         # A range-dependent medium exposes ``columns_on_regular_grid``: the wave
-        # speed sampled on ``n_cols`` equally spaced ranges spanning the domain.
+        # speed at ``n_cols`` sampled ranges.
         # Every range step then interpolates linearly between the two nearest
         # columns, so the environment costs O(n_cols * z_n) instead of
         # O(x_n * z_n).
@@ -444,12 +444,14 @@ class SSFHelmholtzPropagator:
             self.het = self.het_cols[0]
             n_cols = self.het_cols.shape[0]
             x_size = (self.x_n - 1) * self.dx_m
-            self.env_dx_m = x_size / max(n_cols - 1, 1)
+            self.ranges = getattr(self.wave_speed, "ranges", None)
+            if self.ranges is None:
+                self.ranges = jnp.linspace(0., x_size, n_cols)
         else:
             k_arr = 2 * jnp.pi * self.freq_hz / self.wave_speed.on_regular_grid(z_grid)
             self.het = jnp.array(k_arr ** 2 / self.beta ** 2 - 1.0, dtype=complex)
             self.het_cols = None
-            self.env_dx_m = None
+
 
         # Static (grid-only) arrays are built with numpy: eager jnp arithmetic
         # would trigger one XLA compilation per operation for every new grid.
@@ -533,13 +535,7 @@ class SSFHelmholtzPropagator:
         if self.het_cols is None:
             het = self.het
         else:
-            t = (i * self.dx_m) / self.env_dx_m
-            n_cols = self.het_cols.shape[0]
-            k = jnp.clip(jnp.floor(t).astype(jnp.int32), 0, n_cols - 2)
-            w = jnp.clip(t - k, 0.0, 1.0).astype(self.het_cols.dtype)
-            c0 = jnp.take(self.het_cols, k, axis=0)
-            c1 = jnp.take(self.het_cols, k + 1, axis=0)
-            het = (1.0 - w) * c0 + w * c1
+            het = interpolate_columns(i * self.dx_m, self.ranges, self.het_cols)
         if self.lower_layer is None:
             return het
         lo = self.lower_terrain_idx[i]

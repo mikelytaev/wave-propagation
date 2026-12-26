@@ -3,7 +3,7 @@
 Converts numerical-weather-prediction thermodynamic fields (pressure,
 temperature, humidity) into radio refractivity ``N`` and modified refractivity
 ``M``, the quantity the tropospheric parabolic-equation solvers in
-:mod:`pywaveprop.rwp` and :mod:`pywaveprop.rwp_jax` propagate through.
+:mod:`pywaveprop.rwp_jax` propagate through.
 
 The module is deliberately dependency-light (NumPy only) so it can be used on
 its own, without the GFS download layer in
@@ -199,7 +199,7 @@ def horizontal_gradient(field2d: np.ndarray, lat: np.ndarray,
 def range_dependent_M_profile(x_m, z_m, M, normalize_top=True):
     """Wrap a sampled ``M(x, z)`` field into the callable the PE solvers expect.
 
-    :attr:`pywaveprop.rwp.environment.Troposphere.M_profile` must be a callable
+    The returned callable has signature
     ``f(x, z)`` where ``x`` is a scalar range [m] and ``z`` is either a scalar
     or a 1-D array of heights [m]. It MUST preserve the shape of ``z`` (return
     a scalar for scalar ``z``), because the upper non-local boundary condition
@@ -222,7 +222,7 @@ def range_dependent_M_profile(x_m, z_m, M, normalize_top=True):
         Shift every column by a constant so that ``M(x, z_m[-1])`` equals the
         launch-column value for all ``x``. The transparent (non-local) upper
         boundary condition of the split-step Pade solver is built ONCE, from the
-        launch column: ``rwp.sspade`` evaluates the refractive index and its
+        launch column: the rational solver evaluates the refractive index and its
         vertical gradient at ``x = 0, z = z_max`` and applies that operator at
         every range step. With an NWP-derived field, ``M(x, z_max)`` typically
         drifts by tens of M-units along the path, the operator then no longer

@@ -2,9 +2,7 @@
 
 Uses :mod:`argopy` to fetch temperature and practical salinity at a point of
 interest and computes the sound-speed profile with the Chen-Millero (1977)
-equation, which is the same formulation used by
-:func:`pywaveprop.uwa.environment.sound_speed_mps` but evaluated on the full
-pressure-dependent form.
+equation with full pressure dependence.
 
 The raw float dataset is written to a NetCDF cache file on first retrieval so
 subsequent calls work fully offline:

@@ -115,6 +115,10 @@ def test_transect_M_profile_feeds_the_pe_solver():
     tr = nwp.refractivity_transect(LAT, LON, HEIGHT, _synthetic_cube(),
                                    (26.4, 51.9), (25.6, 53.1), n_cols=7,
                                    z_top=600.0, splice_evaporation=False)
+    env = tr.troposphere()
+    expected = tr.M - (tr.M[:, -1:] - tr.M[0, -1])
+    np.testing.assert_allclose(env.M_profile_columns(tr.z_m), expected)
+    np.testing.assert_allclose(tr.troposphere(normalize_top=False).M_profile_columns(tr.z_m), tr.M)
     f = tr.M_profile()
     # scalar in -> scalar out (required by the non-local boundary condition)
     assert np.ndim(f(0.0, 10.0)) == 0

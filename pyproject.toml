@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pywaveprop"
+version = "3.0.0"
+description = "JAX Helmholtz propagation for radio waves and underwater acoustics"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [{name = "Mikhail Lytaev", email = "mikelytaev@gmail.com"}]
+dependencies = ["numpy", "scipy", "mpmath", "matplotlib", "jax>=0.4.36", "lineax"]
+
+[project.urls]
+Repository = "https://github.com/mikelytaev/wave-propagation"
+
+[project.optional-dependencies]
+gpu = ["jax[cuda12]"]
+environment = [
+    "rasterio", "boto3", "mercantile", "requests", "argopy", "xarray",
+    "netCDF4", "cfgrib", "eccodes",
+]
+reference = ["pyram>=1.3"]
+test = ["pytest", "sympy", "rasterio", "boto3", "mercantile", "requests", "xarray", "netCDF4"]
+
+[tool.setuptools.packages.find]
+include = ["pywaveprop", "pywaveprop.*"]
+namespaces = false
+
+[tool.pytest.ini_options]
+markers = [
+    "slow: full-resolution numerical regressions with substantial runtime or memory requirements",
+]

@@ -39,7 +39,7 @@ from jax import tree_util
 from pywaveprop.grid_optimizer import get_optimal_grid, get_last_ratinterp_xi_bounds
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
 from pywaveprop.helmholtz_jax import RationalHelmholtzPropagator
-from pywaveprop.propagators._utils import pade_propagator_coefs
+from pywaveprop.utils.approximation import pade_propagator_coefs, polynomial_roots
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 
 
@@ -61,8 +61,8 @@ def fourth_root_factors(order: int, rotation_deg: float = 45.0):
     mpmath.mp.dps = 50
     t = mpmath.taylor(lambda y: (1 + y) ** mpmath.mpf(0.25), 0, 2 * order)
     p, q = mpmath.pade(t, order, order)
-    p_roots = mpmath.polyroots([c / p[0] for c in p], maxsteps=500, asc=True)
-    q_roots = mpmath.polyroots([c / q[0] for c in q], maxsteps=500, asc=True)
+    p_roots = polynomial_roots([c / p[0] for c in p], maxsteps=500)
+    q_roots = polynomial_roots([c / q[0] for c in q], maxsteps=500)
     rot = cmath.exp(-1j * fm.radians(rotation_deg))
 
     def in_l(y_root):

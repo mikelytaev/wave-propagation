@@ -9,13 +9,13 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
 from pywaveprop.helmholtz_jax import RegularGrid, AbstractWaveSpeedModel, RationalHelmholtzPropagator, \
-    AbstractTerrainModel, PiecewiseLinearTerrainModel, LowerLayerModel
+    AbstractTerrainModel, PiecewiseLinearTerrainModel, LowerLayerModel, KnifeEdge
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
 from pywaveprop.helmholtz_ssf_jax import SSFHelmholtzPropagator, impedance_alpha
 from pywaveprop.helmholtz_rassf_jax import RankAdaptiveSSFPropagator
 from pywaveprop.helmholtz_ssw_jax import SSWHelmholtzPropagator
-from pywaveprop.propagators._utils import reflection_coef
-from pywaveprop.rwp_field import RWPField, TerrainFollowingRWPField
+from pywaveprop.utils.reflection import reflection_coef
+from pywaveprop.rwp_field import RWPField, TerrainFollowingRWPField, RWPRandomField
 from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 import jax
@@ -50,6 +50,11 @@ class RWPComputationalParams:
     x_output_points: int = None
     z_output_points: int = None
     precision: float = 0.01
+    reflections: int = 0
+    reflection_tolerance: float = 0.
+    reflection_solver: str = "sweeps"
+    gmres_restart: int = 80
+    gmres_maxiter: int = 2
 
     def __post_init__(self):
         if self.x_output_points is None and self.dx_m is None:
@@ -111,6 +116,37 @@ tree_util.register_pytree_node(RWPGaussSourceModel,
                                RWPGaussSourceModel._tree_unflatten)
 
 
+@dataclass
+class RWPVerticalArray:
+    """Coherent array of point elements with complex weights on a uniform grid."""
+    freq_hz: float
+    heights_m: tuple[float, ...]
+    weights: tuple[complex, ...]
+    angle_deg: float
+    polarization: str = 'H'
+
+    def __post_init__(self):
+        if not self.heights_m or len(self.heights_m) != len(self.weights):
+            raise ValueError("Supply one weight per element")
+        if not 0 < self.angle_deg < 90:
+            raise ValueError("The angular cutoff must be between 0 and 90 degrees")
+
+    def max_angle_deg(self):
+        return self.angle_deg
+
+    @property
+    def height_m(self):
+        return min(self.heights_m)
+
+    def aperture(self, z):
+        # Band-limit the delta functions to the supported angular spectrum.
+        cutoff = 2 * self.freq_hz / 3e8 * jnp.sin(jnp.radians(self.angle_deg))
+        h = jnp.asarray(self.heights_m)[:, None]
+        image = -1 if self.polarization.upper() == 'H' else 1
+        pattern = jnp.sinc(cutoff * (z - h)) + image * jnp.sinc(cutoff * (z + h))
+        return cutoff * (jnp.asarray(self.weights, dtype=complex) @ pattern)
+
+
 class AbstractNProfileModel:
 
     def __call__(self, z):
@@ -126,9 +162,13 @@ class AbstractNProfileModel:
         return self(z_grid.array_grid(0, 100000000))
 
     def __add__(self, other):
+        if hasattr(self, "columns") or hasattr(other, "columns"):
+            raise NotImplementedError("Combine N values before constructing a range-dependent profile")
         return SumNProfileModel(self, other)
 
     def __mul__(self, other):
+        if hasattr(self, "columns"):
+            return RangeDependentNProfileModel(self.x_grid_m, self.z_grid_m, self.N_vals * other)
         return MultNProfileModel(self, other)
 
 
@@ -281,6 +321,10 @@ class RangeDependentNProfileModel(AbstractNProfileModel):
         self.x_grid_m = jnp.asarray(x_grid_m)
         self.z_grid_m = jnp.asarray(z_grid_m)
         self.N_vals = jnp.asarray(N_vals)
+        if self.x_grid_m.size == 0 or self.z_grid_m.size < 2:
+            raise ValueError("Supply at least one range and two heights")
+        if self.N_vals.shape != (len(self.x_grid_m), len(self.z_grid_m)):
+            raise ValueError("N_vals must have one row per range and one column per height")
 
     @staticmethod
     def create_from_M_profile(x_grid_m: jax.Array, z_grid_m: jax.Array, M_vals: jax.Array):
@@ -748,6 +792,7 @@ class TroposphereModel:
     ground_material: GroundMaterial = None
     vegetation: VegetationLayerModel = None
     sea_roughness: RoughSeaSurface = None
+    knife_edges: tuple[KnifeEdge, ...] = ()
 
     def M_profile(self, z):
         return self.N_profile(z) + self.M0 + self.slope*z
@@ -766,7 +811,7 @@ class TroposphereModel:
         dynamic = (self.N_profile, self.M0, self.slope, self.terrain, self.vegetation)
         static = {
             'ground_material': self.ground_material,
-            'sea_roughness': self.sea_roughness,
+            'sea_roughness': self.sea_roughness, 'knife_edges': tuple(self.knife_edges),
         }
         return dynamic, static
 
@@ -792,6 +837,10 @@ class ProxyWaveSpeedModel(AbstractWaveSpeedModel):
 
     def on_regular_grid(self, z_grid: RegularGrid):
         return self(z_grid.array_grid(0, 100000000))
+
+    @property
+    def ranges(self):
+        return getattr(self.tm.N_profile, "x_grid_m", None) if hasattr(self.tm.N_profile, "columns") else None
 
     def columns_on_regular_grid(self, z_grid: RegularGrid):
         """Wave speed for every range column; only for a range-dependent medium."""
@@ -857,7 +906,7 @@ def _rwp_model_setup(src: RWPGaussSourceModel, env: TroposphereModel, params: RW
     if env.ground_material is not None:
         eps_complex = env.ground_material.complex_permittivity(src.freq_hz)
         polarz = src.polarization
-        # Closure: legacy reflection_coef takes the angle between the wave and
+        # Closure: reflection_coef takes the angle between the wave and
         # the surface normal, while the propagator passes a grazing angle, so
         # convert via 90 - theta.
         def lower_refl_coef_func(theta_deg):
@@ -890,6 +939,8 @@ def _create_rwp_spectral_model(cls, src: RWPGaussSourceModel, env: TroposphereMo
     follows the source polarization (Dirichlet for H, Neumann for V over a
     perfectly conducting ground) or is the Leontovich impedance condition
     when a ground material is given."""
+    if hasattr(env.N_profile, 'columns') and cls is not SSFHelmholtzPropagator:
+        raise NotImplementedError("Range-dependent N profiles require pade, ratinterp or ssf")
     if getattr(env, 'sea_roughness', None) is not None:
         raise NotImplementedError("sea_roughness needs the angle-dependent lower nonlocal BC; "
                                   "use approx_method='pade' or 'ratinterp'")
@@ -1192,7 +1243,10 @@ def rwp_tf_forward_task(src: RWPGaussSourceModel, env: TroposphereModel,
     x0, z0 = model.initial_points()
     h0 = float(model.terrain_map.boundary(np.zeros(1))[0])
     src_local = deepcopy(src)
-    src_local.height_m = src.height_m - h0
+    if isinstance(src_local, RWPVerticalArray):
+        src_local.heights_m = tuple(h - h0 for h in src.heights_m)
+    else:
+        src_local.height_m = src.height_m - h0
     init = src_local.aperture(jnp.asarray(z0 - h0))
     f = model.compute(init)
     x_phys, z_phys = model.output_metrics()
@@ -1233,6 +1287,10 @@ def create_rwp_model(src: RWPGaussSourceModel, env: TroposphereModel, params: RW
     RationalHelmholtzPropagator, SSFHelmholtzPropagator or SSWHelmholtzPropagator
         Configured propagator ready for computation.
     """
+    if params.terrain_method not in ('staircase', 'transform'):
+        raise ValueError(f"Unknown terrain method {params.terrain_method}")
+    if params.approx_method not in ('pade', 'ratinterp', 'ssf', 'rassf', 'ssw'):
+        raise ValueError(f"Unknown propagation method {params.approx_method}")
     if params.approx_method == 'ssf':
         return create_rwp_ssf_model(src, env, params)
     if params.approx_method == 'rassf':
@@ -1250,9 +1308,14 @@ def create_rwp_model(src: RWPGaussSourceModel, env: TroposphereModel, params: RW
     params, kz_max, k_bounds, lower_refl_coef_func, lower_layer, mesh_params = _rwp_model_setup(src, env, params)
     rough = getattr(env, 'sea_roughness', None)
     if rough is not None:
+        if hasattr(env.N_profile, 'columns'):
+            raise NotImplementedError("Rough sea requires a range-independent profile")
         return _create_rough_sea_rwp_model(src, env, params, kz_max, k_bounds, lower_refl_coef_func, mesh_params)
     k_min, k_max = k_bounds
     lower_impedance_alpha = None
+    if env.ground_material is None and src.polarization.upper() == 'V':
+        # Perfect conductor, vertical polarization: vanishing normal derivative.
+        lower_impedance_alpha = 0.
     if env.terrain is not None and env.ground_material is not None:
         # under a terrain the lower NLBC sits on the bottom row, below the masked ground
         # nodes, and never reaches the field: the ground is the terrain node of each column
@@ -1294,17 +1357,43 @@ def rwp_forward_task(src: RWPGaussSourceModel, env: TroposphereModel, params: RW
     -------
     RWPField
         Computed electromagnetic field with methods for path_loss, horizontal extraction, etc.
+
     Set ``params.approx_method`` to ``'ssf'`` / ``'rassf'`` / ``'ssw'`` for the split-step Fourier /
     rank-adaptive split-step Fourier / wavelet solvers.
     """
+    if env.knife_edges and (params.approx_method not in ('pade', 'ratinterp') or
+                            params.terrain_method == 'transform' or src.polarization.upper() != 'H'):
+        raise NotImplementedError("Knife edges require H polarization and the Cartesian rational solver")
     if params.terrain_method == 'transform' and env.terrain is not None:
         return rwp_tf_forward_task(src, env, params)
     model = create_rwp_model(src, env, params)
     init = src.aperture(model.z_computational_grid())
-    f = model.compute(init)
+    if env.knife_edges:
+        f = model.compute_with_edges(init, env.knife_edges, reflections=params.reflections,
+                                     tolerance=params.reflection_tolerance,
+                                     reflection_solver=params.reflection_solver,
+                                     gmres_restart=params.gmres_restart, gmres_maxiter=params.gmres_maxiter)
+    else:
+        f = model.compute(init)
     return RWPField(
         x_grid=model.x_output_grid(),
         z_grid=model.z_output_grid(),
         freq_hz=src.freq_hz,
         field=f,
     )
+
+
+def rwp_ensemble(src, environments, params):
+    """Propagate sampled environments on matching physical grids."""
+    result = RWPRandomField()
+    for env in environments:
+        sample = rwp_forward_task(src, env, params)
+        if isinstance(sample, TerrainFollowingRWPField):
+            raise ValueError("Resample terrain-following fields onto a common grid first")
+        if result.samples:
+            first = result.samples[0]
+            if not (np.array_equal(sample.x_grid, first.x_grid) and
+                    np.array_equal(sample.z_grid, first.z_grid)):
+                raise ValueError("Set common output steps and domain sizes for all samples")
+        result.add_sample(sample)
+    return result

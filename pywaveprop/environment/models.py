@@ -93,9 +93,7 @@ class RefractivityTransect:
     """Range-dependent modified refractivity ``M(x, z)`` along a great-circle path.
 
     Produced by :func:`pywaveprop.environment.nwp.refractivity_transect`.
-    ``M_profile()`` returns the callable that
-    :attr:`pywaveprop.rwp.environment.Troposphere.M_profile` expects, so a
-    transect can be handed straight to the range-dependent PE solver.
+    Use ``troposphere()`` for a JAX model or ``M_profile()`` for NumPy sampling.
     """
     x_m: np.ndarray            # (nx,) range along the path [m]
     z_m: np.ndarray            # (nz,) height grid [m]
@@ -115,6 +113,15 @@ class RefractivityTransect:
     @property
     def length_m(self) -> float:
         return float(self.x_m[-1])
+
+    def troposphere(self, normalize_top=True):
+        """Create a range-dependent atmosphere from absolute modified refractivity."""
+        from pywaveprop.rwp_jax import TroposphereModel, RangeDependentNProfileModel
+        values = np.asarray(self.M)
+        if normalize_top:
+            values = values - (values[:, -1:] - values[0, -1])
+        profile = RangeDependentNProfileModel(self.x_m, self.z_m, values)
+        return TroposphereModel(N_profile=profile, M0=0., slope=0.)
 
     def M_profile(self) -> Callable:
         """Range-dependent ``f(x, z)`` callable for the PE solvers."""

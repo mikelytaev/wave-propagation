@@ -74,18 +74,12 @@ def _db_stats(ref: RWPField, other: RWPField, z_m, x_skip=0.2, floor_db=-40.0, n
 
 def _two_ray_field(src: RWPGaussSourceModel, x_grid, z_grid, eps=None, sigma=0.0):
     """Two-ray reference scaled to the PE reduced field (``sqrt(x)`` spreading removed)."""
-    from pywaveprop.rwp.antennas import GaussAntenna
-    from pywaveprop.rwp.environment import CustomMaterial, PerfectlyElectricConducting, Terrain, Troposphere
-    from pywaveprop.rwp.tworay import TwoRayModel
-    antenna = GaussAntenna(freq_hz=src.freq_hz, height=src.height_m, beam_width=src.beam_width_deg,
-                           elevation_angle=src.elevation_angle_deg, polarz=src.polarization)
-    env = Troposphere(flat=True)
-    env.terrain = Terrain(ground_material=PerfectlyElectricConducting() if eps is None
-                          else CustomMaterial(eps=eps, sigma=sigma))
-    env.z_max = float(np.max(z_grid))
+    from pywaveprop.utils.tworay import TwoRayModel
+    from pywaveprop.rwp_jax import GroundMaterial
+    ground = None if eps is None else GroundMaterial(eps=eps, sigma=sigma)
     x_grid = np.asarray(x_grid)
     z_grid = np.asarray(z_grid)
-    val = TwoRayModel(src=antenna, env=env).calculate(x_grid[1:], z_grid)
+    val = TwoRayModel(src, ground).calculate(x_grid[1:], z_grid)
     val = val * np.sqrt(x_grid[1:])[:, None]
     val = np.concatenate([np.zeros((1, val.shape[1]), dtype=complex), val])
     return RWPField(x_grid=x_grid, z_grid=z_grid, freq_hz=src.freq_hz, field=val)

@@ -22,6 +22,13 @@ class RWPField:
         else:
             self.field = np.zeros((self.x_grid.size, self.z_grid.size), dtype=complex)
 
+    def argmax(self):
+        """Physical coordinates of the maximum absolute field."""
+        i, j = np.unravel_index(np.abs(self.field).argmax(), self.field.shape)
+        if isinstance(self, TerrainFollowingRWPField):
+            return self.x_phys[i, j], self.z_phys[i, j]
+        return self.x_grid[i], self.z_grid[j]
+
     def value(self, x, z):
         """Get field value at point (x, z)."""
         return self.field[abs(self.x_grid - x).argmin(), abs(self.z_grid - z).argmin()]
@@ -149,6 +156,6 @@ class RWPRandomField:
         res = deepcopy(self.samples[0])
         res.field *= 0.0
         for sample in self.samples:
-            res.field += (mean.field - sample.field) ** 2
+            res.field += np.abs(mean.field - sample.field) ** 2
         res.field = np.sqrt(res.field / len(self.samples))
         return res

@@ -1,13 +1,13 @@
-============
+================
 API reference
-============
+================
 
 .. toctree::
    :maxdepth: 2
 
    propagators
 
-JAX-based modules (primary)
+JAX modules
 ===========================
 
 Helmholtz propagator
@@ -70,12 +70,14 @@ Computational parameters
 .. automodule:: pywaveprop.uwa_utils
    :members:
 
-Legacy modules (deprecated)
-===========================
-
-.. warning::
-   The following modules are deprecated. Use the JAX-based modules above instead.
-
-.. automodule:: pywaveprop.propagators.sspade
+.. automodule:: pywaveprop.uwa_field
    :members:
-   :deprecated:
+
+.. automodule:: pywaveprop.helmholtz_shiftmap_jax
+   :members:
+
+Spectral reference model
+========================
+
+.. automodule:: pywaveprop.kediffraction
+   :members:

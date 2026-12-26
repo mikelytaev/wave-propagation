@@ -7,3 +7,7 @@ build/
 *.c
 test_reports/
 test_plots/
+
+*.egg-info/
+dist/
+.ipynb_checkpoints/

@@ -35,7 +35,7 @@ from pywaveprop.helmholtz_jax import (
     PiecewiseLinearTerrainModel,
     RegularGrid,
 )
-from pywaveprop.uwa.field import AcousticPressureField
+from pywaveprop.uwa_field import AcousticPressureField
 
 
 class TestUWAGaussSourceModel(unittest.TestCase):

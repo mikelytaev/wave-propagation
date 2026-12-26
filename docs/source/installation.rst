@@ -2,36 +2,15 @@
 Installation
 ============
 
-Requirements
-============
+Use Python 3.10 or later. In a checkout of the repository run::
 
-* Python >= 3.10
-* JAX >= 0.4
-* lineax
-* flax
-* NumPy
-* SciPy
-* mpmath
-* matplotlib (for visualization)
-
-Install from source
-===================
-
-.. code-block:: bash
-
-    git clone https://github.com/mikelytaev/wave-propagation.git
-    cd wave-propagation
     python -m venv .venv
     source .venv/bin/activate
-    pip install jax jaxlib lineax flax numpy scipy mpmath matplotlib
+    python -m pip install .
 
-For GPU support (CUDA)::
-
-    pip install jax[cuda12] lineax flax numpy scipy mpmath matplotlib
-
-Then add the project to your Python path::
-
-    export PYTHONPATH=/path/to/wave-propagation:$PYTHONPATH
+For CUDA 12 use ``python -m pip install ".[gpu]"``. For terrain, weather
+and ocean data install ``".[environment]"``. Run independent underwater
+reference tests with ``".[test,reference]"`` and ``python -m pytest``.
 
 Quick start
 ===========

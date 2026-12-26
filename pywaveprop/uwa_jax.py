@@ -20,7 +20,7 @@ from pywaveprop.helmholtz_jax import AbstractWaveSpeedModel, LinearSlopeWaveSpee
     RationalHelmholtzPropagator, RegularGrid, PiecewiseLinearTerrainModel
 from pywaveprop.helmholtz_common import HelmholtzMeshParams2D
 from pywaveprop.uwa_utils import UWAComputationalParams
-from pywaveprop.uwa.field import AcousticPressureField
+from pywaveprop.uwa_field import AcousticPressureField
 from pywaveprop.helmholtz_tf_jax import TerrainFollowingHelmholtzPropagator, TFMedium
 from pywaveprop.terrain_transform import OrthogonalTerrainMap
 
@@ -96,52 +96,40 @@ class UnderwaterEnvironmentModel:
         eta = 1.0 / (40.0 * np.pi * np.log10(np.e))
         return c_real / (1.0 + 1j * eta * attenuation_dm_lambda)
 
-    def ssp(self, z_grid: jax.Array):
-        cur_depth = 0.0
-        res = jnp.empty(shape=z_grid.shape, dtype=complex)
+    def profile_ranges(self, attribute):
+        profiles = [getattr(layer, attribute) for layer in self.layers]
+        axes = [profile.ranges for profile in profiles if hasattr(profile, "ranges")]
+        return jnp.sort(jnp.concatenate(axes)) if axes else None
+
+    def profile_at(self, x, z, *, density=False):
+        """Sample local-depth layer profiles on a common physical depth grid."""
+        top = 0.
+        result = jnp.zeros_like(z, dtype=float if density else complex)
         for layer in self.layers:
-            layer_height = layer.height_m if layer != self.layers[-1] else np.inf
-            local_filter = (cur_depth <= z_grid) & (z_grid < cur_depth + layer_height)
-            local_z = z_grid[local_filter] - cur_depth
-            c = layer.sound_speed_profile_m_s(local_z)
-            c_eff = self._effective_speed(c, layer.attenuation_dm_lambda)
-            res = res.at[local_filter].set(c_eff)
-            cur_depth += layer_height
-        return res
+            profile = layer.density if density else layer.sound_speed_profile_m_s
+            if hasattr(profile, "at_range"):
+                values = profile.at_range(x, z - top)
+            else:
+                values = profile if density else profile(z - top)
+            if not density:
+                values = self._effective_speed(values, layer.attenuation_dm_lambda)
+            result = jnp.where(z >= top, values, result)
+            top += layer.height_m
+        return result
+
+    def ssp(self, z_grid: jax.Array):
+        return self.profile_at(0., z_grid)
 
     @partial(jax.jit, static_argnums=(1,))
     def ssp_jit(self, z_grid: RegularGrid):
-        cur_depth = 0.0
-        res = jnp.empty(shape=z_grid.n, dtype=complex)
-        for layer in self.layers:
-            layer_height = layer.height_m if layer != self.layers[-1] else 1E6
-            a_i, b_i = z_grid.interval_indexes(cur_depth, cur_depth + layer_height)
-            c = layer.sound_speed_profile_m_s(z_grid.array_grid(a_i, b_i) - cur_depth)
-            c_eff = self._effective_speed(c, layer.attenuation_dm_lambda)
-            res = res.at[a_i:b_i].set(c_eff)
-            cur_depth += layer_height
-        return res
+        return self.ssp(z_grid.array_grid(0, z_grid.n))
 
     def rho(self, z_grid: jax.Array):
-        cur_depth = 0.0
-        res = jnp.empty(shape=z_grid.shape, dtype=float)
-        for layer in self.layers:
-            layer_height = layer.height_m if layer != self.layers[-1] else np.inf
-            local_filter = (cur_depth <= z_grid) & (z_grid < cur_depth + layer_height)
-            res = res.at[local_filter].set(layer.density)
-            cur_depth += layer_height
-        return res
+        return self.profile_at(0., z_grid, density=True)
 
     @partial(jax.jit, static_argnums=(1,))
     def rho_jit(self, z_grid: RegularGrid):
-        cur_depth = 0.0
-        res = jnp.empty(shape=z_grid.n, dtype=float)
-        for layer in self.layers:
-            layer_height = layer.height_m if layer != self.layers[-1] else 1E6
-            a_i, b_i = z_grid.interval_indexes(cur_depth, cur_depth + layer_height)
-            res = res.at[a_i:b_i].set(layer.density)
-            cur_depth += layer.height_m
-        return res
+        return self.rho(z_grid.array_grid(0, z_grid.n))
 
     def max_depth_m(self):
         return sum([layer.height_m for layer in self.layers[:-1]])
@@ -173,6 +161,14 @@ class ProxyWaveSpeedModel(AbstractWaveSpeedModel):
     def on_regular_grid(self, z_grid: RegularGrid):
         return self.uwem.ssp_jit(z_grid)
 
+    @property
+    def ranges(self):
+        return self.uwem.profile_ranges("sound_speed_profile_m_s")
+
+    def columns_on_regular_grid(self, grid):
+        z = grid.array_grid(0, grid.n)
+        return jax.vmap(lambda x: self.uwem.profile_at(x, z))(self.ranges)
+
     def _tree_flatten(self):
         dynamic = (self.uwem,)
         static = {}
@@ -200,6 +196,14 @@ class ProxyRhoModel(AbstractWaveSpeedModel):
     def on_regular_grid(self, z_grid: RegularGrid):
         return self.uwem.rho_jit(z_grid)
 
+    @property
+    def ranges(self):
+        return self.uwem.profile_ranges("density")
+
+    def columns_on_regular_grid(self, grid):
+        z = grid.array_grid(0, grid.n)
+        return jax.vmap(lambda x: self.uwem.profile_at(x, z, density=True))(self.ranges)
+
     def _tree_flatten(self):
         dynamic = (self.uwem,)
         static = {}
@@ -218,9 +222,11 @@ tree_util.register_pytree_node(ProxyRhoModel,
 
 def minmax_k(src: UWAGaussSourceModel, env: UnderwaterEnvironmentModel):
     z_grid = jnp.linspace(0.0, env.max_depth_m(), 1000)
-    k_func_arr = jnp.abs(2 * fm.pi * src.freq_hz / env.ssp(z_grid))
-    k_min = float(min(k_func_arr))
-    k_max = float(max(k_func_arr))
+    ranges = env.profile_ranges("sound_speed_profile_m_s")
+    speeds = env.ssp(z_grid) if ranges is None else jax.vmap(lambda x: env.profile_at(x, z_grid))(ranges)
+    k_func_arr = jnp.abs(2 * fm.pi * src.freq_hz / speeds)
+    k_min = float(jnp.min(k_func_arr))
+    k_max = float(jnp.max(k_func_arr))
     print(f'k_min: {k_min}, k_max: {k_max}')
     return k_min, k_max
 
@@ -292,6 +298,8 @@ def uwa_tf_get_model(src: UWAGaussSourceModel, env: UnderwaterEnvironmentModel,
     if env.bathymetry is None or len(env.layers) != 2:
         raise NotImplementedError("terrain_method='transform' needs bathymetry, a water layer and one bottom layer")
     params = deepcopy(params)
+    if any(env.profile_ranges(attr) is not None for attr in ("density", "sound_speed_profile_m_s")):
+        raise NotImplementedError("Range-dependent layer profiles require the Cartesian solver")
     water, bottom = env.layers
     x_b = np.asarray(env.bathymetry.x_grid_m, dtype=float)
     d_b = np.asarray(env.bathymetry.height, dtype=float)
@@ -377,7 +385,11 @@ def uwa_forward_task(src: UWAGaussSourceModel, env: UnderwaterEnvironmentModel, 
     AcousticPressureField
         Computed acoustic pressure field.
     """
-    if getattr(params, 'terrain_method', 'staircase') == 'transform' and env.bathymetry is not None:
+    if params.terrain_method not in ('staircase', 'transform'):
+        raise ValueError(f"Unknown bathymetry method {params.terrain_method}")
+    if params.terrain_method == 'transform':
+        if env.bathymetry is None:
+            raise ValueError("The terrain transform needs explicit bathymetry")
         return uwa_tf_forward_task(src, env, params)
     model = uwa_get_model(src, env, params)
     c0 = float(jnp.real(env.ssp(jnp.array([src.depth_m]))[0]))

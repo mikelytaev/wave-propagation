@@ -79,10 +79,11 @@ class TestReport:
     __test__ = False  # not a test class, despite the name
 
     def __init__(self, test_case, description: str, title: str = None, suffix: str = None):
-        """``suffix`` distinguishes several reports written by one test method
+        """Pass a unittest case or a dotted test ID for a standalone function.
+        ``suffix`` distinguishes several reports written by one test method
         (e.g. one per ``subTest``)."""
         self.test_case = test_case
-        test_id = test_case.id()
+        test_id = test_case if isinstance(test_case, str) else test_case.id()
         # drop the leading package path, keep "<module>.<Class>.<method>"
         self.name = ".".join(test_id.split(".")[-3:])
         if suffix:
@@ -230,6 +231,8 @@ class TestReport:
         if failed:
             msg = "; ".join(f"{c['label']}: {_fmt(c['value'])} !{c['op']} {_fmt(c['threshold'])} {c['unit']}"
                             for c in failed)
+            if isinstance(self.test_case, str):
+                raise AssertionError(msg)
             self.test_case.fail(msg)
 
     # ------------------------------------------------------------- lifecycle

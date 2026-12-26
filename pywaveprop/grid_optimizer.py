@@ -3,7 +3,7 @@ import pickle
 
 import numpy as np
 
-from pywaveprop.propagators._utils import pade_propagator_coefs, ratinterp_propagator_coefs
+from pywaveprop.utils.approximation import pade_propagator_coefs, ratinterp_propagator_coefs
 
 
 def second_difference_disp_rel(k_z: complex, dz: float, z=0):

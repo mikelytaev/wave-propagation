@@ -388,7 +388,7 @@ class TestRationalHelmholtzPropagator(unittest.TestCase):
         result = prop.compute(initial)
 
         # Result should have correct shape
-        expected_x_n = prop.x_n // prop.x_grid_scale + 1
+        expected_x_n = len(prop.x_output_grid())
         expected_z_n = (prop.z_n - 1) // prop.z_grid_scale + 1
         self.assertEqual(result.shape, (expected_x_n, expected_z_n))
         # All values should be finite
