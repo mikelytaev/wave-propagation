@@ -1,4 +1,5 @@
 sphinx
 nbsphinx
+ipython-pygments-lexers
 sphinx-rtd-theme
 myst-parser
